@@ -95,7 +95,7 @@ function scan(lines, fromEditor) {
     found.push(LANG_NAMES[lang]);
     let res = [];
     try { res = checkCode(arr.map((l) => l.text).join('\n'), lang, { partial: true }); } catch (e) { return; }
-    if (!fromEditor) res = res.filter((i) => !/Неочікуваний символ|Синтаксична помилка|Цей рядок не схожий на код/.test(i.msg));   // без редактора на знімку багато стороннього тексту
+    if (!fromEditor) res = res.filter((i) => /випадкових літер|В умові одна|мав на увазі/.test(i.msg));   // без редактора на знімку багато стороннього тексту (провідник, вкладки) — показуємо лише найпевніше
     for (const i of res) {
       const l = arr[Math.min(Math.max(i.line, 1), arr.length) - 1];
       problems.push({ order: l.idx, kind: kindOf(i.msg), msg: i.msg, conf: l.conf, where: where(l), detail: i.detail ? `${where(l)}.\n\n${i.detail}` : undefined });
@@ -108,8 +108,12 @@ function scan(lines, fromEditor) {
 }
 
 export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = null) {
+  // головним беремо те прочитання, де розпізнано більше коду
+  const size = (r) => (r ? r.reduce((n, x) => n + x.text.trim().length, 0) : 0);
+  if (codeRows2 && size(codeRows2) > size(codeRows)) [codeRows, codeRows2] = [codeRows2, codeRows];
   const compact = ((codeRows && codeRows.map((r) => r.text).join('')) || text || '').replace(/\s+/g, '');
-  if (conf < 35 || compact.length < 30) {
+  const hasEditor = !!(codeRows && codeRows.filter((r) => r.text.trim()).length >= 2);
+  if (conf < 35 || compact.length < (hasEditor ? 8 : 30)) {
     return NONE('Я не можу це проаналізувати.', ['На екрані майже немає тексту або коду — схоже на картинку, відео чи гру.', 'Відкрий код (HTML, CSS, JS чи Python) і клікни на мене ще раз.']);
   }
   // якщо програма знайшла редактор (колонку номерів рядків), беремо лише його: без провідника, вкладок і термінала

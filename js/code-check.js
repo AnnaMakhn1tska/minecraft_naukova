@@ -51,7 +51,8 @@ function proseIssue(rawLine, line, lang, skip) {
   if ((lang === 'js' ? JS_STARTERS : PY_STARTERS).has(first)) return null;
   const words = t.replace(/;$/, '').split(/[\s-]+/);
   const junk = words.filter(isGibberish);
-  const shown = t.length > 40 ? t.slice(0, 40) + '…' : t;
+  const t1 = t.replace(/\s+/g, ' ');
+  const shown = t1.length > 40 ? t1.slice(0, 40) + '…' : t1;
   const where = lang === 'js' ? 'JavaScript' : 'Python';
   const kind = ascii ? 'слова через пробіл' : 'звичайний текст';
   return {
@@ -336,7 +337,16 @@ export function checkJS(text, { partial = false } = {}) {
   lines0.forEach((l, i) => { const pi = proseIssue(l, i + 1, 'js', ml[i]); if (pi) prose.push(pi); });
   const proseLines = new Set(prose.map((x) => x.line));
   if (prose.length) { for (let k = issues.length - 1; k >= 0; k--) if (proseLines.has(issues[k].line) || proseLines.has(issues[k].line - 1)) issues.splice(k, 1); issues.push(...prose); }
-  if (!ast) return dedupe(issues.sort((a, b) => a.line - b.line));
+  if (!ast) {
+    // код не вдалося розібрати цілком — все одно шукаємо слова з випадкових літер поза лапками й коментарями
+    lines0.forEach((l, i) => {
+      if (ml[i] || proseLines.has(i + 1)) return;
+      const t = l.replace(/\/\/.*$/, '').replace(/(['"`])(?:\\.|(?!\1).)*\1?/g, '""');
+      const jw = (t.match(/[A-Za-z_$][\w$]*/g) || []).find(isGibberish);
+      if (jw && !issues.some((x) => x.line === i + 1 && /випадкових літер/.test(x.msg))) { for (let k = issues.length - 1; k >= 0; k--) if (issues[k].line === i + 1) issues.splice(k, 1); issues.push(junkIssue(jw, i + 1)); }
+    });
+    return dedupe(issues.sort((a, b) => a.line - b.line));
+  }
   const astStart = issues.length;
 
   const declared = new Set([...JS_GLOBALS, ...extraDeclared]);

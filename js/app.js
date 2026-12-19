@@ -2,13 +2,15 @@
 // а сайт лише керує нею через посилання bee://
 import { PetPreview } from './pet-engine.js';
 
-// Посилання на установник програми (GitHub Releases). Заміни на своє.
+
 const RELEASES_URL = 'https://github.com/YOUR-NAME/naukova-project/releases/latest';
 
 const NAMES = { bee: ['бджілкою', 'Вона'], axolotl: ['аксолотлем', 'Він'] };
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 let previews = [];
+
+
 
 if (/YOUR-NAME/.test(RELEASES_URL)) { $('#dl-link').hidden = true; $('#dl-todo').hidden = false; }   // посилання ще не вказано
 else $('#dl-link').href = RELEASES_URL;
