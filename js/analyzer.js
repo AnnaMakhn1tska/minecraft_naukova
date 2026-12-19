@@ -1,7 +1,8 @@
 // Аналіз коду й файлів. Працює без інтернету, правилами; ШІ — необов'язково.
+import { checkCode, LANG_NAMES } from './code-check.js';
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
-const TAGS = new Set(('a abbr address article aside audio b blockquote body br button canvas caption cite code col colgroup dd details div dl dt em fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html i iframe img input label legend li link main mark meta nav ol option p picture pre q script section select small source span strong style sub summary sup svg table tbody td textarea tfoot th thead time title tr u ul video').split(' '));
+export const TAGS = new Set(('kbd samp var dfn ins del menu meter output progress ruby rt rp dialog template slot noscript object map area datalist optgroup bdi bdo data hgroup center font a abbr address article aside audio b blockquote body br button canvas caption cite code col colgroup dd details div dl dt em fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html i iframe img input label legend li link main mark meta nav ol option p picture pre q script section select small source span strong style sub summary sup svg table tbody td textarea tfoot th thead time title tr u ul video').split(' '));
 
 // Українські відмінки: plural(5, 'елемент', 'елементи', 'елементів')
 export function plural(n, one, few, many) {
@@ -28,6 +29,7 @@ function closest(word, list, max = 2) {
   return d <= max ? best : null;
 }
 
+const SHORTHANDS = 'padding margin border background font overflow transition animation grid flex gap inset outline list-style text-decoration place-items place-content place-self border-radius columns mask border-top border-bottom border-left border-right'.split(' ');
 let KNOWN_PROPS = null;
 function knownProps() {
   if (KNOWN_PROPS) return KNOWN_PROPS;
@@ -67,8 +69,9 @@ export function lintCSS(code) {
         const val = d.slice(idx + 1).trim();
         if (prop.startsWith('--')) continue;
         const known = knownProps();
-        if (known.size && !known.has(prop) && !prop.startsWith('-')) {
-          const s = closest(prop, known);
+        const valid = (pr) => known.has(pr) || (typeof CSS !== 'undefined' && CSS.supports && CSS.supports(pr, 'initial'));   // зокрема скорочені: padding, margin, border…
+        if (known.size && !valid(prop) && !prop.startsWith('-')) {
+          const s = closest(prop, [...known, ...SHORTHANDS]);
           issues.push({ line: i + 1, msg: `Невідома властивість «${prop}»${s ? `. Можливо, ти мав на увазі «${s}»?` : ''}` });
         } else if (!val) {
           issues.push({ line: i + 1, msg: `У «${prop}» немає значення` });
@@ -186,29 +189,16 @@ export async function analyzeFile(file) {
     text = await readText(file);
     const n = text.split('\n').length;
     lines.push(`${n} ${plural(n, 'рядок', 'рядки', 'рядків')}, ${text.length} ${plural(text.length, 'символ', 'символи', 'символів')}`);
-    if (ext === 'html' || ext === 'htm') {
-      const iss = lintHTML(text);
-      const has = (r) => r.test(text);
-      if (!has(/<!doctype html/i)) lines.push('⚠ Немає <!DOCTYPE html> на початку');
-      if (!has(/<html[^>]*\blang=/i)) lines.push('⚠ У <html> немає атрибута lang');
-      if (!has(/<title>/i)) lines.push('⚠ Немає <title>');
-      if (!has(/name=["']viewport["']/i)) lines.push('⚠ Немає <meta name="viewport"> — сторінка погано виглядатиме на телефоні');
-      const noAlt = (text.match(/<img\b(?![^>]*\balt=)[^>]*>/gi) || []).length;
-      if (noAlt) lines.push(`⚠ ${noAlt} ${plural(noAlt, 'зображення', 'зображення', 'зображень')} без alt`);
-      lines.push(...formatIssues(iss).map((s) => '✗ ' + s));
-      if (!iss.length) lines.push('✓ Теги розставлені правильно');
-    } else if (ext === 'css') {
-      const iss = lintCSS(text);
-      lines.push(`Правил: ${(text.match(/\{/g) || []).length}; flex: ${/display\s*:\s*(inline-)?flex/.test(text) ? 'є' : 'немає'}; grid: ${/display\s*:\s*(inline-)?grid/.test(text) ? 'є' : 'немає'}; @media: ${(text.match(/@media/g) || []).length}`);
-      lines.push(...formatIssues(iss).map((s) => '✗ ' + s));
-      if (!iss.length) lines.push('✓ Помилок у CSS не знайдено');
-    } else if (ext === 'js' || ext === 'mjs') {
-      try { new Function(text); lines.push('✓ Синтаксис правильний'); }
-      catch (e) {
-        if (/import|export/.test(String(e.message))) lines.push('Це модуль (import/export) — повну перевірку тут не зробити');
-        else lines.push('✗ Синтаксична помилка: ' + e.message);
-      }
-      lines.push(`Функцій: ${(text.match(/\bfunction\b|=>/g) || []).length}, console.log: ${(text.match(/console\.log/g) || []).length}`);
+    const lang = { html: 'html', htm: 'html', css: 'css', js: 'js', mjs: 'js', py: 'python' }[ext];
+    if (lang) {
+      const iss = checkCode(text, lang, { partial: false });
+      if (iss.length) {
+        lines.push(`✗ Знайдено ${iss.length} ${plural(iss.length, 'помилку', 'помилки', 'помилок')} (${LANG_NAMES[lang]}):`);
+        lines.push(...iss.slice(0, 10).map((i) => `Рядок ${i.line}: ${i.msg}`));
+        if (iss.length > 10) lines.push(`…і ще ${iss.length - 10}`);
+      } else lines.push(`✓ Помилок не знайдено (${LANG_NAMES[lang]})`);
+      if (lang === 'js') lines.push(`Функцій: ${(text.match(/\bfunction\b|=>/g) || []).length}, console.log: ${(text.match(/console\.log/g) || []).length}`);
+      if (lang === 'css') lines.push(`Правил: ${(text.match(/\{/g) || []).length}; flex: ${/display\s*:\s*(inline-)?flex/.test(text) ? 'є' : 'немає'}; grid: ${/display\s*:\s*(inline-)?grid/.test(text) ? 'є' : 'немає'}; @media: ${(text.match(/@media/g) || []).length}`);
     } else if (ext === 'json') {
       try { const o = JSON.parse(text); lines.push('✓ Правильний JSON' + (o && typeof o === 'object' ? `, ключів нагорі: ${Object.keys(o).length}` : '')); }
       catch (e) { lines.push('✗ Помилка JSON: ' + e.message); }

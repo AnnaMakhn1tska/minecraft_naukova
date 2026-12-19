@@ -32,8 +32,8 @@
     <div class="panel pick">
       <h2>Обери помічника</h2>
       <div class="pick-grid">
-        <button class="pick-card" data-kind="bee"><canvas></canvas><span>Бджілка</span></button>
-        <button class="pick-card" data-kind="axolotl"><canvas></canvas><span>Аксолотль</span></button>
+        <button class="pick-card" data-kind="bee"><img src="assets/thumb-bee.png" alt=""><canvas></canvas><span>Бджілка</span></button>
+        <button class="pick-card" data-kind="axolotl"><img src="assets/thumb-axolotl.png" alt=""><canvas></canvas><span>Аксолотль</span></button>
       </div>
       <p class="small-note">Помічника можна змінити будь-коли.</p>
     </div>
@@ -55,8 +55,9 @@
         <a class="btn ghost" href="bee://stop">Сховати</a>
         <button class="btn ghost" id="btn-change">Змінити помічника</button>
       </div>
+      <p class="status" id="fun-status" hidden></p>
       <p class="small-note" id="fun-note">Нічого не з'явилось? Спершу запусти програму Minecraft Bee на комп'ютері (Windows).
-        <a id="dl-link" href="#" target="_blank" rel="noopener">Завантажити програму</a></p>
+        <a id="dl-link" href="#" target="_blank" rel="noopener">Завантажити програму</a><span id="dl-todo" hidden> (посилання на програму з'явиться, коли її буде опубліковано)</span></p>
       <table class="keys">
         <tr><td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd></td><td>показати / сховати помічника</td></tr>
         <tr><td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>A</kbd></td><td>запитати про екран без кліку</td></tr>

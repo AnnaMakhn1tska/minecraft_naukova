@@ -10,7 +10,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 let previews = [];
 
-$('#dl-link').href = RELEASES_URL;
+if (/YOUR-NAME/.test(RELEASES_URL)) { $('#dl-link').hidden = true; $('#dl-todo').hidden = false; }   // посилання ще не вказано
+else $('#dl-link').href = RELEASES_URL;
 
 function show(id) {
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
@@ -24,7 +25,7 @@ function startPreviews() {
     previews.push(pv);
     card.onmouseenter = card.onfocus = () => pv.setHover(true);
     card.onmouseleave = card.onblur = () => pv.setHover(false);
-    pv.init().catch(console.error);
+    pv.init().then(() => card.classList.add('live')).catch(() => { /* лишається картинка */ });
   }
 }
 function stopPreviews() { previews.forEach((p) => p.dispose()); previews = []; }
@@ -38,7 +39,18 @@ $$('.pick-card').forEach((card) => card.addEventListener('click', () => {
   $('#fun-title').textContent = `Повеселись з ${who}!`;
   $('#fun-lead').textContent = `${she} вже летить на твій екран. Якщо браузер спитає дозвіл відкрити програму, погодься.`;
   show('screen-fun');
-  location.href = `bee://pet/${kind}`;    // програма на комп'ютері показує саме цього помічника
+  sendToApp(`bee://pet/${kind}`);          // програма на комп'ютері показує саме цього помічника
+}));
+
+function sendToApp(url) {
+  const st = $('#fun-status');
+  st.hidden = false;
+  st.textContent = 'Команду надіслано програмі. Якщо нічого не з\'явилось — програма не запущена або ще не встановлена.';
+  location.href = url;
+}
+$$('.desk-actions a[href^="bee://"]').forEach((a) => a.addEventListener('click', () => {
+  const st = $('#fun-status'); st.hidden = false;
+  st.textContent = 'Команду надіслано програмі. Якщо нічого не з\'явилось — запусти програму (npm start або встановлена Minecraft Bee).';
 }));
 
 $('#btn-change').addEventListener('click', () => { show('screen-pick'); startPreviews(); });

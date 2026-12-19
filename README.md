@@ -47,4 +47,4 @@ npm start
 - Bee Minecraft — kuzneciv
 - Minecraft Axolotl — Marina Vildanova (kittenpuff)
 
-three.js — MIT. Minecraft — торгова марка Mojang; проєкт навчальний.
+three.js, acorn (vendor/acorn) — MIT. Minecraft — торгова марка Mojang; проєкт навчальний.

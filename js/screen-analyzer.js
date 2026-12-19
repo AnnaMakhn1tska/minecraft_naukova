@@ -1,8 +1,10 @@
 // Аналіз тексту, розпізнаного зі знімка екрана. Працює без ключа й інтернету:
 // це правила, а не «розуміння» ШІ — тому помічник чесно каже, що міг помилитись.
-import { lintHTML, lintCSS, plural } from './analyzer.js';
+import { plural } from './analyzer.js';
+import { checkCode, LANG_NAMES } from './code-check.js';
 
 const NONE = (title, lines = []) => ({ kind: 'none', title, lines, emotion: 'confused' });
+const CAVEAT = 'Я читаю текст зі знімка, тож можу помилитися — перевір самостійно.';
 
 // Прибираємо номери рядків редактора («12  <div>»), запам'ятовуючи їх
 function splitLines(text) {
@@ -12,70 +14,81 @@ function splitLines(text) {
     const body = (m ? m[2] : raw).replace(/\s+$/, '');
     if (body.trim()) out.push({ n: m ? +m[1] : null, idx: i + 1, text: body });
   });
+  // якщо є ряд послідовних номерів — це справжній код у редакторі; решту (провідник, вкладки) відкидаємо
+  const numbered = out.filter((l) => l.n !== null);
+  if (numbered.length >= 3) {
+    let best = [], cur = [];
+    for (const l of numbered) {
+      if (cur.length && l.n > cur[cur.length - 1].n && l.n - cur[cur.length - 1].n <= 4) cur.push(l);   // пропуски — порожні рядки
+      else { if (cur.length > best.length) best = cur; cur = [l]; }
+    }
+    if (cur.length > best.length) best = cur;
+    if (best.length >= 3) { const set = new Set(best); return out.filter((l) => set.has(l)); }
+  }
   return out;
 }
-const where = (l) => (l.n ? `рядок ${l.n}` : `${l.idx}-й рядок на екрані`);
+const where = (l) => (l.n ? `Рядок ${l.n}` : `${l.idx}-й рядок на екрані`);
+
+// Мова кожного рядка
+function classify(lines) {
+  const groups = { html: [], css: [], script: [] };
+  let inCss = false, last = 'script';
+  for (const l of lines) {
+    const t = l.text.trim();
+    let k = null;
+    if (/<\/?[a-zA-Z!][^>]*>?/.test(t) && (t.startsWith('<') || />/.test(t))) { k = 'html'; if (/<style\b/i.test(t)) inCss = true; if (/<\/style>/i.test(t)) inCss = false; }
+    else if (/^[^=();]*\{\s*$/.test(t) && !/\b(function|if|for|while|else|try|catch|switch|class|do)\b|=>/.test(t)) { k = 'css'; inCss = true; }
+    else if (inCss && /^\}/.test(t)) { k = 'css'; inCss = false; }
+    else if (inCss && /^[a-z-]{3,}\s*:\s*\S/i.test(t)) k = 'css';
+    else if (/^[a-z-]{3,}\s*:\s*[^=(]+;\s*$/i.test(t) && !/\b(print|return|let|const|var)\b/.test(t) && !/^(http|https):/i.test(t)) k = 'css';
+    l.k = k || last;
+    if (k) last = k;
+    groups[l.k].push(l);
+  }
+  return groups;
+}
+
+function scriptLang(lines) {
+  let py = 0, js = 0;
+  for (const l of lines) {
+    const t = l.text.trim();
+    if (/^(def|class|elif|import|from)\b|^\s*(if|for|while|else|try|except|with)\b.*:\s*$|\bprint\(|\binput\(|\b(int|str|float|len|range)\(|^#|\bNone\b|\bTrue\b|\bFalse\b|\bself\b/.test(t)) py++;
+    if (/\b(const|let|var|function)\b|=>|console\.|document\.|===|!==|;\s*$|\bnull\b|\bundefined\b|\{\s*$/.test(t)) js++;
+  }
+  return py >= js ? 'python' : 'js';
+}
 
 export function analyzeScreenText(text, conf = 0) {
   const compact = (text || '').replace(/\s+/g, '');
   if (conf < 35 || compact.length < 30) {
-    return NONE('Я не можу це проаналізувати.', ['На екрані майже немає тексту або коду — схоже на картинку, відео чи гру.', 'Відкрий код (HTML, CSS чи JS) і клікни на мене ще раз.']);
+    return NONE('Я не можу це проаналізувати.', ['На екрані майже немає тексту або коду — схоже на картинку, відео чи гру.', 'Відкрий код (HTML, CSS, JS чи Python) і клікни на мене ще раз.']);
   }
   const lines = splitLines(text);
-  const codey = lines.filter((l) => /[{}<>;=()[\]]|^\s*(function|const|let|var|import|def|class|return|if|for)\b/.test(l.text));
+  const codey = lines.filter((l) => /[{}<>;=()[\]:]|^\s*(function|const|let|var|import|def|class|return|if|for)\b/.test(l.text));
   if (codey.length / Math.max(lines.length, 1) < 0.25) {
     return { kind: 'text', title: 'Тут більше схоже на звичайний текст, не на код.', lines: [`Я прочитав приблизно ${lines.length} ${plural(lines.length, 'рядок', 'рядки', 'рядків')}, але коду там небагато.`, 'Покажи мені файл із кодом — я пошукаю помилки.'], emotion: 'confused' };
   }
 
-  // розкладаємо рядки за мовами
-  const html = [], css = [], js = [];
-  let inCss = false;
-  for (const l of lines) {
-    const t = l.text.trim();
-    if (/<\/?[a-zA-Z!][^>]*/.test(t)) { html.push(l); if (/<style\b/i.test(t)) inCss = true; if (/<\/style>/i.test(t)) inCss = false; continue; }
-    if (/^[^;:]*\{\s*$/.test(t) && !/\b(function|if|for|while|else|=>)\b/.test(t)) { css.push(l); inCss = true; continue; }
-    if (inCss && /^\}/.test(t)) { css.push(l); inCss = false; continue; }
-    if (inCss || /^[a-z-]{3,}\s*:\s*[^;]*;?$/i.test(t)) {
-      if (/^[a-z-]{3,}\s*:/i.test(t) || inCss) { css.push(l); continue; }
+  const g = classify(lines);
+  const found = [], problems = [];
+  const run = (arr, lang) => {
+    if (!arr.length || (arr.length < 2 && lang !== 'html')) return;
+    found.push(LANG_NAMES[lang]);
+    let res = [];
+    try { res = checkCode(arr.map((l) => l.text).join('\n'), lang, { partial: true }); } catch (e) { return; }
+    for (const i of res) {
+      const l = arr[Math.min(Math.max(i.line, 1), arr.length) - 1];
+      problems.push({ order: l.idx, text: `${where(l)}: ${i.msg}` });
     }
-    if (/\b(function|const|let|var|console\.|=>|document\.|return)\b/.test(t)) js.push(l);
-  }
+  };
+  run(g.html, 'html');
+  run(g.css, 'css');
+  run(g.script, g.script.length ? scriptLang(g.script) : 'js');
 
-  const found = [];
-  if (html.length) found.push('HTML');
-  if (css.length) found.push('CSS');
-  if (js.length) found.push('JavaScript');
-  if (!found.length) found.push('код');
-
-  const problems = [];
-  const hint = (arr, issueLine, msg) => problems.push(`${where(arr[issueLine - 1] || arr[0])}: ${msg}`);
-
-  if (html.length) {
-    const fullFile = /<html/i.test(text) && /<\/html>/i.test(text);
-    for (const i of lintHTML(html.map((l) => l.text).join('\n'))) {
-      if (!fullFile && /(не закритий|Зайвий закриваючий)/.test(i.msg)) continue;    // на екрані видно лише шматок
-      if (/Невідомий тег/.test(i.msg) && !/Можливо/.test(i.msg)) continue;            // схоже на помилку розпізнавання
-      hint(html, i.line, i.msg);
-    }
-  }
-  if (css.length) {
-    for (const i of lintCSS(css.map((l) => l.text).join('\n'))) {
-      if (/дужка|дужку/i.test(i.msg)) continue;
-      if (/немає двокрапки/.test(i.msg) && !/«[a-z-]{3,}/i.test(i.msg)) continue;       // сміття від розпізнавання                                        // видно не весь файл
-      if (/Невідома властивість/.test(i.msg) && !/Можливо/.test(i.msg)) continue;
-      hint(css, i.line, i.msg);
-    }
-  }
-  for (const l of js) {
-    if (/\bif\s*\([^)=!<>]*[^=!<>]=[^=][^)]*\)/.test(l.text)) problems.push(`${where(l)}: в умові if одна «=» — це присвоєння; для порівняння потрібно «===»`);
-    if (/\bvar\s/.test(l.text)) problems.push(`${where(l)}: краще писати let або const замість var`);
-  }
-  const uniq = [...new Set(problems.filter(Boolean))].slice(0, 5);
-  const seen = `Бачу ${found.join(' і ')} (${lines.length} ${plural(lines.length, 'рядок', 'рядки', 'рядків')}).`;
-  const caveat = 'Я читаю текст зі знімка, тож можу помилитися — перевір самостійно.';
-
+  const uniq = [...new Map(problems.sort((a, b) => a.order - b.order).map((p) => [p.text, p])).values()].slice(0, 6);
+  const seen = found.length ? `Бачу ${found.join(' і ')}.` : 'Бачу код, але не можу визначити мову.';
   if (uniq.length) {
-    return { kind: 'code', title: `${seen} Знайшов ${uniq.length} ${plural(uniq.length, 'підозру', 'підозри', 'підозр')}:`, lines: [...uniq, caveat], emotion: 'sad' };
+    return { kind: 'code', title: `${seen} Знайшов ${uniq.length} ${plural(uniq.length, 'помилку', 'помилки', 'помилок')}:`, lines: [...uniq.map((p) => p.text), CAVEAT], emotion: 'sad' };
   }
-  return { kind: 'code', title: `${seen} Помилок за моїми правилами не бачу!`, lines: ['Гарна робота. Але я перевіряю лише типові помилки, тож запусти код і подивись, як він працює.', caveat], emotion: 'happy' };
+  return { kind: 'code', title: `${seen} Помилок за моїми правилами не бачу!`, lines: ['Але я перевіряю лише типові помилки, тож запусти код і подивись, як він працює.', CAVEAT], emotion: 'happy' };
 }
