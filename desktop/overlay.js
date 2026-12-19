@@ -23,23 +23,37 @@ async function applyPets(kinds) {
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
-async function ask(pet) {
+let asking = false, again = false, lastAutoSig = null;
+async function ask(pet, auto = false) {
   pet = pet || world.pets[0];
   if (!pet || pet.bye) return;
-  pet.think(true);
-  const r = await window.bee.askScreen();
-  pet.think(false);
-  if (pet.bye || pet.gone) return;
-  if (r.error) {
-    pet.emote('sad', 3);
-    pet.say('Ой, не вийшло глянути на екран. ' + r.error, { ms: 8000 });
-  } else if (r.mode === 'ai') {
-    pet.emote('happy', 3);
-    pet.say(r.text || 'Нічого цікавого не бачу.', { ms: 18000 });
-  } else {
-    const a = analyzeScreenText(r.text || '', r.conf || 0, r.code || null, r.code2 || null);
-    pet.emote(a.emotion, 4);
-    pet.say(a.title, a.items ? { items: a.items, ms: 60000 } : { lines: a.lines, ms: 20000 });
+  if (asking) { if (!auto) again = true; return; }     // клік під час перевірки: одразу після неї зробимо НОВИЙ знімок
+  if (auto && pet.expanded) return;                    // не заважаємо, поки читаєш докладне пояснення
+  asking = true;
+  try {
+    pet.think(true);
+    const r = await window.bee.askScreen();            // щоразу — свіжий знімок екрана
+    pet.think(false);
+    if (pet.bye || pet.gone) return;
+    if (r.error) {
+      if (!auto) { pet.emote('sad', 3); pet.say('Ой, не вийшло глянути на екран. ' + r.error, { ms: 8000 }); }
+    } else if (r.mode === 'ai') {
+      if (!auto) { pet.emote('happy', 3); pet.say(r.text || 'Нічого цікавого не бачу.', { ms: 18000 }); }
+    } else {
+      const a = analyzeScreenText(r.text || '', r.conf || 0, r.code || null, r.code2 || null);
+      const sig = a.items ? a.items.map((i) => i.text).join('|') : '';
+      if (auto) {
+        if (a.kind !== 'code') return;                                  // це не код — мовчимо
+        if (sig === lastAutoSig || (!sig && lastAutoSig === null)) return;   // нічого нового
+      }
+      lastAutoSig = sig;
+      pet.emote(a.emotion, 4);
+      if (auto && !sig) pet.say('Ура, помилок більше не бачу!', { ms: 6000 });
+      else pet.say(a.title, a.items ? { items: a.items, ms: 60000 } : { lines: a.lines, ms: 20000 });
+    }
+  } finally {
+    asking = false;
+    if (again) { again = false; ask(pet); }
   }
 }
 
@@ -74,7 +88,7 @@ window.bee.onCommand(async (m) => {
   } else if (m.type === 'stop') {
     world.clear();
   } else if (m.type === 'ask') {
-    ask();
+    ask(null, !!m.auto);
   } else if (m.type === 'file-mode') {
     world.captureAll = m.on;
     document.getElementById('filemode').hidden = !m.on;

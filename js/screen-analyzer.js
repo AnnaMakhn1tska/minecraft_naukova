@@ -78,12 +78,13 @@ const kindOf = (msg) => /не схожий на код/.test(msg) ? 'prose'
   : /лапк/.test(msg) ? 'quote'
   : /дужк|Код закінчується/.test(msg) ? 'bracket'
   : /Неочікуваний|Синтаксична|Після числа/.test(msg) ? 'syntax'
-  : /випадкових літер|ніде не оголошено|такого імені немає|невідоме ім/.test(msg) ? 'name'
+  : /випадкових літер/.test(msg) ? 'junk'
+  : /ніде не оголошено|такого імені немає|невідоме ім/.test(msg) ? 'name'
   : /одна «=»|В умові/.test(msg) ? 'eq'
   : msg.slice(0, 18);
 
 const toRows = (codeRows) => codeRows.filter((r) => r.text.trim())
-  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
+  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text.replace(/[‘’‛′`´]/g, "'").replace(/[“”„″]/g, '"')).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
 
 // Шукає помилки в рядках; повертає { found, problems }
 function scan(lines, fromEditor) {
@@ -125,7 +126,9 @@ export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = n
   if (fromEditor && codeRows2 && codeRows2.filter((r) => r.text.trim()).length >= 2) {
     const b = scan(toRows(codeRows2), true).problems;
     const keys = new Set(b.map((p) => p.order + ':' + p.kind));
-    problems = problems.filter((p) => keys.has(p.order + ':' + p.kind));
+    const seen2 = new Set(codeRows2.filter((r) => r.text.trim()).map((r) => r.n));
+    // «сміття» (випадкові літери, звичайний текст) не буває від збою розпізнавання — його не відкидаємо, якщо другий прохід цей рядок просто не побачив
+    problems = problems.filter((p) => keys.has(p.order + ':' + p.kind) || (!seen2.has(p.order) && (p.kind === 'prose' || p.kind === 'junk')));
     confirmed = true;
   }
   const withText = problems.map((p) => ({

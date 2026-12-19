@@ -21,7 +21,7 @@ protocol.registerSchemesAsPrivileged([
 // ——— налаштування (ключ шифруємо засобами системи) ———
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
-  const d = { pets: ['bee'], model: 'claude-sonnet-5-5', keyEnc: '', keyPlain: '', autostart: false };
+  const d = { pets: ['bee'], model: 'claude-sonnet-5-5', keyEnc: '', keyPlain: '', autostart: false, watch: false };
   let r = d;
   try { r = { ...d, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* перший запуск */ }
   r.pets = (Array.isArray(r.pets) ? r.pets : []).filter((k) => KINDS[k]).slice(0, 1);
@@ -99,6 +99,7 @@ async function start(pets) {
   if (!overlay.isVisible()) overlay.showInactive();
   visible = true;
   send({ type: 'start', pets: settings.pets });
+  if (settings.watch && !watchTimer) setWatch(true);
   rebuildTray();
 }
 function stop() {
@@ -140,6 +141,49 @@ function handleUrl(url) {
   }
 }
 
+
+// ——— стеження за екраном (вмикається лише вручну в треї) ———
+// Кожні ~2 с робимо крихітний знімок і порівнюємо з попереднім. Коли на екрані щось змінилось і все заспокоїлось —
+// просимо помічника зробити НОВИЙ знімок і перевірити його. Нічого нікуди не надсилається.
+let watchTimer = null, lastSig = null, pendingChange = false, changedAt = 0, lastAnalysisAt = 0, watchBusy = false;
+async function tinySig() {
+  const d = screen.getPrimaryDisplay();
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 96, height: 54 } });
+  const src = sources.find((x) => x.display_id === String(d.id)) || sources[0];
+  if (!src) return null;
+  const b = src.thumbnail.toBitmap(), out = new Uint8Array(b.length / 4);
+  for (let i = 0; i < out.length; i++) out[i] = b[i * 4] * 0.114 + b[i * 4 + 1] * 0.587 + b[i * 4 + 2] * 0.299;
+  return out;
+}
+async function watchTick() {
+  if (watchBusy || !visible || fileMode || analyzing || !overlay || overlay.isDestroyed()) return;
+  watchBusy = true;
+  try {
+    const cur = await tinySig();
+    if (!cur) return;
+    if (lastSig && lastSig.length === cur.length) {
+      let n = 0; for (let i = 0; i < cur.length; i++) if (Math.abs(cur[i] - lastSig[i]) > 14) n++;
+      if (n / cur.length > 0.004) { pendingChange = true; changedAt = Date.now(); }
+    }
+    lastSig = cur;
+    if (pendingChange && Date.now() - changedAt >= 1500 && Date.now() - lastAnalysisAt >= 5000) {
+      pendingChange = false;
+      send({ type: 'ask', auto: true });
+    }
+  } catch { /* ігноруємо */ } finally { watchBusy = false; }
+}
+function setWatch(on) {
+  settings.watch = !!on; saveSettings(settings);
+  clearInterval(watchTimer); watchTimer = null;
+  if (overlay && !overlay.isDestroyed()) overlay.setContentProtection(!!on);   // у режимі стеження помічник невидимий для знімків і запису екрана, щоб його рух не вважався «змінами»
+  if (on) {
+    if (!visible) start();
+    lastSig = null; pendingChange = true; changedAt = Date.now() - 2000;
+    watchTimer = setInterval(watchTick, 2000);
+  }
+  rebuildTray();
+}
+
 // ——— трей ———
 function rebuildTray() {
   if (!tray) return;
@@ -154,6 +198,7 @@ function rebuildTray() {
     },
     { label: 'Запитати про екран (Ctrl+Alt+A)', click: () => { if (!visible) start(); setTimeout(() => send({ type: 'ask' }), 600); } },
     { label: 'Режим файлу (Ctrl+Alt+F)', click: enterFileMode },
+    { label: 'Стежити за екраном і перевіряти код сама', type: 'checkbox', checked: !!settings.watch, click: (it) => setWatch(it.checked) },
     { type: 'separator' },
     { label: 'Налаштування…', click: openSettings },
     { label: 'Вийти (Ctrl+Alt+Q)', click: () => app.quit() },
@@ -173,7 +218,7 @@ async function grabScreen(maxW = 1568) {
   const d = screen.getPrimaryDisplay();
   const w = Math.round(d.size.width * d.scaleFactor), h = Math.round(d.size.height * d.scaleFactor);
   overlay.setOpacity(0);              // щоб улюбленець не потрапив у кадр
-  await sleep(150);
+  await sleep(300);
   let sources;
   try { sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: w, height: h } }); }
   finally { overlay.setOpacity(1); }
@@ -188,7 +233,7 @@ async function captureScreen() {
   const d = screen.getPrimaryDisplay();
   const w = Math.round(d.size.width * d.scaleFactor), h = Math.round(d.size.height * d.scaleFactor);
   overlay.setOpacity(0);              // щоб улюбленець не потрапив у кадр
-  await sleep(120);
+  await sleep(300);
   let sources;
   try { sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: w, height: h } }); }
   finally { overlay.setOpacity(1); }
@@ -227,7 +272,9 @@ ipcMain.on('ignore', (e, v) => {
   else overlay.setIgnoreMouseEvents(false);
 });
 ipcMain.handle('config', () => ({ pets: settings.pets, hasKey: !!getKey(settings) }));
+let analyzing = false;
 ipcMain.handle('ask-screen', async () => {
+  analyzing = true;
   try {
     if (getKey(settings)) {                      // необов'язково: якщо ключ додано в налаштуваннях
       const { b64, w, h } = await captureScreen();
@@ -239,6 +286,7 @@ ipcMain.handle('ask-screen', async () => {
     const r = await ocr.recognize(img, nativeImage, app.getPath('userData'));
     return { mode: 'ocr', text: r.text, conf: r.conf, code: r.code, code2: r.code2 };
   } catch (e) { return { error: 'Не вдалося прочитати екран: ' + String(e.message || e) }; }
+  finally { analyzing = false; lastAnalysisAt = Date.now(); }
 });
 ipcMain.on('all-gone', () => { if (visible) stop(); });
 ipcMain.handle('ask-file', (e, { name, text }) => callAI({ text, prompt: `Файл «${name}». Коротко розкажи, що в ньому, і чи є помилки.` }));
