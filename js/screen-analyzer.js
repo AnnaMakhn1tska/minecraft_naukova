@@ -38,6 +38,10 @@ function fixQuotes(t) {
     const k = t.lastIndexOf(other);
     if (k > first) return t.slice(0, k) + q1 + t.slice(k + 1);
   }
+  // одна «зайва» лапка в кінці рядка з ; — найімовірніше, розпізнавання згубило закриваючу
+  const sq2 = (t.match(/'/g) || []).length, dq2 = (t.match(/"/g) || []).length;
+  if (sq2 % 2 === 1 && dq2 % 2 === 0 && /;\s*$/.test(t)) return t.replace(/\s*;\s*$/, "';");
+  if (dq2 % 2 === 1 && sq2 % 2 === 0 && /;\s*$/.test(t)) return t.replace(/\s*;\s*$/, '";');
   return t;
 }
 
@@ -70,21 +74,19 @@ function scriptLang(lines) {
   return py >= js ? 'python' : 'js';
 }
 
-export function analyzeScreenText(text, conf = 0, codeRows = null) {
-  const compact = (text || '').replace(/\s+/g, '');
-  if (conf < 35 || compact.length < 30) {
-    return NONE('Я не можу це проаналізувати.', ['На екрані майже немає тексту або коду — схоже на картинку, відео чи гру.', 'Відкрий код (HTML, CSS, JS чи Python) і клікни на мене ще раз.']);
-  }
-  // якщо програма знайшла редактор (колонку номерів рядків), беремо лише його: без провідника, вкладок і термінала
-  const lines = codeRows && codeRows.filter((r) => r.text.trim()).length >= 2
-    ? codeRows.filter((r) => r.text.trim()).map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }))   // розпізнавання часто губить «_» у константах
-    : splitLines(text);
-  const fromEditor = lines.length && lines[0].conf !== undefined;
-  const codey = lines.filter((l) => /[{}<>;=()[\]:]|^\s*(function|const|let|var|import|def|class|return|if|for)\b/.test(l.text));
-  if (codey.length / Math.max(lines.length, 1) < 0.25) {
-    return { kind: 'text', title: 'Тут більше схоже на звичайний текст, не на код.', lines: [`Я прочитав приблизно ${lines.length} ${plural(lines.length, 'рядок', 'рядки', 'рядків')}, але коду там небагато.`, 'Покажи мені файл із кодом — я пошукаю помилки.'], emotion: 'confused' };
-  }
+const kindOf = (msg) => /не схожий на код/.test(msg) ? 'prose'
+  : /лапк/.test(msg) ? 'quote'
+  : /дужк|Код закінчується/.test(msg) ? 'bracket'
+  : /Неочікуваний|Синтаксична|Після числа/.test(msg) ? 'syntax'
+  : /випадкових літер|ніде не оголошено|такого імені немає|невідоме ім/.test(msg) ? 'name'
+  : /одна «=»|В умові/.test(msg) ? 'eq'
+  : msg.slice(0, 18);
 
+const toRows = (codeRows) => codeRows.filter((r) => r.text.trim())
+  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
+
+// Шукає помилки в рядках; повертає { found, problems }
+function scan(lines, fromEditor) {
   const g = classify(lines);
   const found = [], problems = [];
   const run = (arr, lang) => {
@@ -95,14 +97,42 @@ export function analyzeScreenText(text, conf = 0, codeRows = null) {
     if (!fromEditor) res = res.filter((i) => !/Неочікуваний символ|Синтаксична помилка|Цей рядок не схожий на код/.test(i.msg));   // без редактора на знімку багато стороннього тексту
     for (const i of res) {
       const l = arr[Math.min(Math.max(i.line, 1), arr.length) - 1];
-      problems.push({ order: l.idx, text: `${where(l)}: ${i.msg}${l.conf !== undefined && l.conf < 75 ? ' (рядок розпізнано нечітко — можливо, там написано інакше)' : ''}${fromEditor && /^(Неочікуваний символ|Не закрито лапки|Синтаксична помилка|Код закінчується|Після числа)/.test(i.msg) ? ' Якщо в тебе тут усе правильно — я могла неточно розпізнати якийсь символ (лапку, крапку, дужку)' : ''}`, detail: i.detail ? `${where(l)}.\n\n${i.detail}` : undefined });
+      problems.push({ order: l.idx, kind: kindOf(i.msg), msg: i.msg, conf: l.conf, where: where(l), detail: i.detail ? `${where(l)}.\n\n${i.detail}` : undefined });
     }
   };
   run(g.html, 'html');
   run(g.css, 'css');
   run(g.script, g.script.length ? scriptLang(g.script) : 'js');
+  return { found, problems };
+}
 
-  const uniq = [...new Map(problems.sort((a, b) => a.order - b.order).map((p) => [p.text, p])).values()].slice(0, 6);
+export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = null) {
+  const compact = ((codeRows && codeRows.map((r) => r.text).join('')) || text || '').replace(/\s+/g, '');
+  if (conf < 35 || compact.length < 30) {
+    return NONE('Я не можу це проаналізувати.', ['На екрані майже немає тексту або коду — схоже на картинку, відео чи гру.', 'Відкрий код (HTML, CSS, JS чи Python) і клікни на мене ще раз.']);
+  }
+  // якщо програма знайшла редактор (колонку номерів рядків), беремо лише його: без провідника, вкладок і термінала
+  const lines = codeRows && codeRows.filter((r) => r.text.trim()).length >= 2 ? toRows(codeRows) : splitLines(text);
+  const fromEditor = lines.length && lines[0].conf !== undefined;
+  const codey = lines.filter((l) => /[{}<>;=()[\]:]|^\s*(function|const|let|var|import|def|class|return|if|for)\b/.test(l.text));
+  if (codey.length / Math.max(lines.length, 1) < 0.25) {
+    return { kind: 'text', title: 'Тут більше схоже на звичайний текст, не на код.', lines: [`Я прочитав приблизно ${lines.length} ${plural(lines.length, 'рядок', 'рядки', 'рядків')}, але коду там небагато.`, 'Покажи мені файл із кодом — я пошукаю помилки.'], emotion: 'confused' };
+  }
+
+  let { found, problems } = scan(lines, fromEditor);
+  // Друге прочитання: помилка має бути в обох — інакше це, скоріш за все, вигадка розпізнавання
+  let confirmed = false;
+  if (fromEditor && codeRows2 && codeRows2.filter((r) => r.text.trim()).length >= 2) {
+    const b = scan(toRows(codeRows2), true).problems;
+    const keys = new Set(b.map((p) => p.order + ':' + p.kind));
+    problems = problems.filter((p) => keys.has(p.order + ':' + p.kind));
+    confirmed = true;
+  }
+  const withText = problems.map((p) => ({
+    ...p,
+    text: `${p.where}: ${p.msg}${!confirmed && p.conf !== undefined && p.conf < 75 ? ' (рядок розпізнано нечітко — можливо, там написано інакше)' : ''}${!confirmed && fromEditor && p.kind !== 'prose' && /^(Неочікуваний символ|Не закрито лапки|Синтаксична помилка|Код закінчується|Після числа)/.test(p.msg) ? ' Якщо в тебе тут усе правильно — я могла неточно розпізнати якийсь символ (лапку, крапку, дужку)' : ''}`,
+  }));
+  const uniq = [...new Map(withText.sort((a, b) => a.order - b.order).map((p) => [p.text, p])).values()].slice(0, 6);
   const items = uniq.map((p) => ({ text: p.text, detail: p.detail }));
   const seen = found.length ? `Бачу ${found.join(' і ')}.` : 'Бачу код, але не можу визначити мову.';
   const noEditor = !fromEditor ? 'Я не бачу номерів рядків редактора, тому можу пропустити помилки. Відкрий файл у редакторі з номерами рядків.' : null;

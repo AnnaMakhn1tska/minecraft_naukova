@@ -37,7 +37,7 @@ async function ask(pet) {
     pet.emote('happy', 3);
     pet.say(r.text || 'Нічого цікавого не бачу.', { ms: 18000 });
   } else {
-    const a = analyzeScreenText(r.text || '', r.conf || 0, r.code || null);
+    const a = analyzeScreenText(r.text || '', r.conf || 0, r.code || null, r.code2 || null);
     pet.emote(a.emotion, 4);
     pet.say(a.title, a.items ? { items: a.items, ms: 60000 } : { lines: a.lines, ms: 20000 });
   }

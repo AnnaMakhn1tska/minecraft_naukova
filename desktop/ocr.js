@@ -37,10 +37,12 @@ async function getWorker(cacheDir) {
 }
 
 // bitmap: BGRA з nativeImage.toBitmap(); готуємо сірий PNG-буфер (темні теми інвертуємо)
-function prepare(img, nativeImage) {
+function prepare(img, nativeImage, factor = 1) {
   // дрібний текст коду краще читається, якщо збільшити знімок (так, наприклад, «$» не плутається з «5»)
   const w0 = img.getSize().width;
-  if (w0 < 2400) img = img.resize({ width: Math.min(w0 * 2, 3200), quality: 'best' });
+  const base = w0 < 2400 ? Math.min(w0 * 2, 3200) : w0;
+  const target = Math.round(base * factor);
+  if (target !== w0) img = img.resize({ width: target, quality: 'best' });
   const { width, height } = img.getSize();
   const bmp = img.toBitmap();
   const out = Buffer.alloc(width * height * 4);
@@ -57,9 +59,8 @@ function prepare(img, nativeImage) {
   return nativeImage.createFromBitmap(out, { width, height }).toPNG();
 }
 
-async function recognize(img, nativeImage, cacheDir) {
-  const w = await getWorker(cacheDir);
-  const png = prepare(img, nativeImage);
+async function readOnce(w, img, nativeImage, factor) {
+  const png = prepare(img, nativeImage, factor);
   const { data } = await w.recognize(png, {}, { blocks: true, text: true });
   const words = [];
   for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
@@ -68,6 +69,16 @@ async function recognize(img, nativeImage, cacheDir) {
   let code = null;
   try { code = layoutCode(words); } catch { code = null; }
   return { text: data.text || '', conf: Math.round(data.confidence || 0), code };
+}
+
+// Читаємо знімок двічі в різному масштабі: помилку показуємо, лише якщо обидва прочитання її бачать.
+// Так випадкові «глюки» розпізнавання (зайва лапка, «|» замість «$») не стають вигаданими помилками.
+async function recognize(img, nativeImage, cacheDir) {
+  const w = await getWorker(cacheDir);
+  const a = await readOnce(w, img, nativeImage, 1);
+  let code2 = null;
+  try { code2 = (await readOnce(w, img, nativeImage, 0.75)).code; } catch { code2 = null; }
+  return { ...a, code2 };
 }
 
 async function shutdown() { if (worker) { try { await worker.terminate(); } catch { /* ignore */ } worker = null; } }

@@ -28,25 +28,47 @@ function suggest(word, list) {
   return d <= (word.length <= 6 ? 1 : 2) ? best : null;
 }
 // Набір випадкових літер на кшталт «whjekjbvnfgkuw4evg» чи «bgtfhgfhgg»
-const isGibberish = (w) => w.length >= 6 && (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(w) || /[a-z]\d+[a-z]/i.test(w) && !/[aeiou]/i.test(w.replace(/\d/g, '')));
+const vowelRatio = (w) => { const l = w.replace(/[^a-z]/gi, ''); return l ? (l.match(/[aeiouy]/gi) || []).length / l.length : 1; };
+const isGibberish = (w) => w.length >= 6 && (
+  w.length >= 10 && !/[A-Z_]/.test(w) && vowelRatio(w) < 0.34 ||
+  /[bcdfghjklmnpqrstvwxz]{5,}/i.test(w) ||
+  /[a-z]\d+[a-z]/i.test(w) && !/[aeiou]/i.test(w.replace(/\d/g, '')) ||
+  w.length >= 10 && /[a-z][A-Z]{3,}[a-z\d]/.test(w) ||                 // fdgqtfwFUIOBDR3weq…
+  w.length >= 10 && /[a-z]/.test(w) && /[A-Z]/.test(w) && /\d/.test(w) && vowelRatio(w) < 0.4 && !/[_]/.test(w) && !/^[a-z]+([A-Z][a-z]+)+$/.test(w)
+);
 const JS_STARTERS = new Set('const let var function return if else for while do class import export new throw typeof delete async await yield break continue switch case default try catch finally void in of extends static get set'.split(' '));
 const PY_STARTERS = new Set('def class import from return raise del global nonlocal assert pass async await yield lambda not is in and or if for while with else elif try except finally match case print break continue'.split(' '));
 // Рядок із кількох простих слів поспіль без жодного знака («hi amigo ...»): у коді такого не буває
-function proseIssue(rawLine, line, lang) {
+function proseIssue(rawLine, line, lang, skip) {
+  if (skip) return null;
   const t = rawLine.replace(/\/\/.*$|#.*$/, '').trim();
-  const m = /^([A-Za-z_]\w*)(\s+[A-Za-z_]\w*)+\s*;?$/.exec(t);
-  if (!m) return null;
-  const first = m[1];
+  if (!t) return null;
+  const ascii = /^([A-Za-z_]\w*)(\s+[A-Za-z_]\w*)+\s*;?$/.exec(t);
+  // звичайний текст: лише літери (будь-якої мови), дефіси, пробіли, кома/крапка/!/? — і хоч одна не-латинська літера, або ланцюжок через дефіс
+  const text = /^[\p{L}\p{N}_\-\s,.!?…]+$/u.test(t) && (/[^\u0000-\u007f]/.test(t) && /\p{L}/u.test(t) || /^[A-Za-z]+(-[A-Za-z]+){2,}[.!?]*$/.test(t));
+  if (!ascii && !text) return null;
+  const first = t.split(/[\s-]/)[0];
   if ((lang === 'js' ? JS_STARTERS : PY_STARTERS).has(first)) return null;
-  const words = t.replace(/;$/, '').split(/\s+/);
+  const words = t.replace(/;$/, '').split(/[\s-]+/);
   const junk = words.filter(isGibberish);
   const shown = t.length > 40 ? t.slice(0, 40) + '…' : t;
   const where = lang === 'js' ? 'JavaScript' : 'Python';
+  const kind = ascii ? 'слова через пробіл' : 'звичайний текст';
   return {
-    line,
+    line, prose: true,
     msg: `Цей рядок не схожий на код: «${shown}». ${where} не знає такої команди${junk.length ? `, а «${junk[0]}» — це набір випадкових літер` : ''}. Видали рядок або зроби його коментарем`,
-    detail: `Що тут не так. ${where} читає код рядок за рядком і чекає або команду (${lang === 'js' ? 'const, let, function, console.log(...)' : 'print(...), def, if, for'}), або дію зі змінною (x = 5). Рядок «${shown}» — це просто слова через пробіл: ${where} не розуміє, що з ними робити.${junk.length ? ` Слово «${junk[0]}» взагалі не схоже на справжню назву — схоже, що це випадково набрані літери.` : ''}\n\nЧому це ламає код. ${lang === 'js' ? 'Це синтаксична помилка (Unexpected identifier). Браузер зупиняється на ній і НЕ запускає жоден рядок файлу — навіть правильні.' : 'Це SyntaxError: invalid syntax. Python не запустить програму взагалі, доки цей рядок на місці.'}\n\nЩо змінити. 1) Якщо рядок випадковий — просто видали його. 2) Якщо це нотатка для себе — зроби коментарем: ${lang === 'js' ? '// ' : '# '}${shown}. 3) Якщо хотіла вивести текст на екран — візьми його в лапки: ${lang === 'js' ? `console.log("${shown}")` : `print("${shown}")`}.`,
+    detail: `Що тут не так. ${where} читає код рядок за рядком і чекає або команду (${lang === 'js' ? 'const, let, function, console.log(...)' : 'print(...), def, if, for'}), або дію зі змінною (x = 5). Рядок «${shown}» — це ${kind}: ${where} не розуміє, що з ним робити.${junk.length ? ` Слово «${junk[0]}» взагалі не схоже на справжню назву — схоже, що це випадково набрані літери.` : ''}\n\nЧому це ламає код. ${lang === 'js' ? 'Це синтаксична помилка або ReferenceError. Браузер зупиняється на ній і НЕ запускає наступні рядки файлу.' : 'Це SyntaxError: invalid syntax. Python не запустить програму взагалі, доки цей рядок на місці.'}\n\nЩо змінити. 1) Якщо рядок випадковий — просто видали його. 2) Якщо це нотатка для себе — зроби коментарем: ${lang === 'js' ? '// ' : '# '}${shown}. 3) Якщо хотіла вивести текст на екран — візьми його в лапки: ${lang === 'js' ? `console.log("${shown}")` : `print("${shown}")`}.`,
   };
+}
+// чи рядок усередині багаторядкового тексту (шаблонний `...` у JS, """...""" у Python)
+function multilineFlags(lines, lang) {
+  const out = []; let inside = false;
+  for (const l of lines) {
+    out.push(inside);
+    const n = lang === 'js' ? (l.match(/(?<!\\)`/g) || []).length : (l.match(/"""|\'\'\'/g) || []).length;
+    if (n % 2) inside = !inside;
+  }
+  return out;
 }
 const lineOf = (text, pos) => text.slice(0, pos).split('\n').length;
 const blank = (s) => s.replace(/[^\n]/g, ' ');
@@ -215,7 +237,8 @@ export function checkPython(text, { partial = false, indent = false } = {}) {
     }
   });
 
-  raw.forEach((l, i) => { const pi = proseIssue(l, i + 1, 'python'); if (pi) { for (let k = issues.length - 1; k >= 0; k--) if (issues[k].line === i + 1) issues.splice(k, 1); issues.push(pi); } });
+  const mlPy = multilineFlags(raw, 'python');
+  raw.forEach((l, i) => { const pi = proseIssue(l, i + 1, 'python', mlPy[i]); if (pi) { for (let k = issues.length - 1; k >= 0; k--) if (issues[k].line === i + 1) issues.splice(k, 1); issues.push(pi); } });
   issues.sort((a, b) => a.line - b.line);
   return dedupe(issues);
 }
@@ -277,22 +300,41 @@ export function checkJS(text, { partial = false } = {}) {
   const issues = [];
   let ast = null;
   const opts = { ecmaVersion: 'latest', locations: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true, preserveParens: true };
-  let modErr = null, scrErr = null;
-  for (const sourceType of ['module', 'script']) {
-    try { ast = acorn.parse(text, { ...opts, sourceType }); break; }
-    catch (e) { if (sourceType === 'module') modErr = e; else scrErr = e; }
-  }
-  if (!ast) {
+  const tryParse = (src) => {
+    let modErr = null, scrErr = null;
+    for (const sourceType of ['module', 'script']) {
+      try { return { ast: acorn.parse(src, { ...opts, sourceType }) }; }
+      catch (e) { if (sourceType === 'module') modErr = e; else scrErr = e; }
+    }
     // звичайний скрипт, у якому є import/export, дає плутану помилку — тоді показуємо помилку модуля
-    const e = scrErr && !/'import' and 'export'|sourceType/.test(scrErr.message) ? scrErr : modErr || scrErr;
-    if (e && !(partial && (/end of input|Unterminated template/.test(e.message) || e.pos >= text.trimEnd().length - 1))) issues.push({ line: e.loc?.line || 1, syntax: true, ...jsMessage(e, text) });
+    return { err: scrErr && !/'import' and 'export'|sourceType/.test(scrErr.message) ? scrErr : modErr || scrErr };
+  };
+  const isEOF = (e, src) => /end of input|Unterminated template/.test(e.message) || e.pos >= src.trimEnd().length - 1;
+  const lines0 = text.split('\n');
+  const extraDeclared = new Set();
+  let src = text, first = true;
+  // Якщо рядок зламаний — запам'ятовуємо помилку, «вимикаємо» рядок і читаємо далі, щоб решту коду теж перевірити
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const r = tryParse(src);
+    if (r.ast) { ast = r.ast; break; }
+    const e = r.err;
+    if (partial && isEOF(e, src)) break;
+    const ln = e.loc?.line || 1;
+    if (first) { issues.push({ line: ln, syntax: true, ...jsMessage(e, text) }); first = false; }
+    const bad = src.split('\n')[ln - 1] || '';
+    (bad.match(/[A-Za-z_$][\w$]*/g) || []).forEach((w) => extraDeclared.add(w));
+    const arr = src.split('\n'); arr[ln - 1] = ''; src = arr.join('\n');
+    if (src === text) break;
   }
   const prose = [];
-  text.split('\n').forEach((l, i) => { const pi = proseIssue(l, i + 1, 'js'); if (pi) prose.push(pi); });
-  if (prose.length) { const ls = new Set(prose.map((x) => x.line)); for (let k = issues.length - 1; k >= 0; k--) if (ls.has(issues[k].line) || ls.has(issues[k].line - 1)) issues.splice(k, 1); issues.push(...prose); }
+  const ml = multilineFlags(lines0, 'js');
+  lines0.forEach((l, i) => { const pi = proseIssue(l, i + 1, 'js', ml[i]); if (pi) prose.push(pi); });
+  const proseLines = new Set(prose.map((x) => x.line));
+  if (prose.length) { for (let k = issues.length - 1; k >= 0; k--) if (proseLines.has(issues[k].line) || proseLines.has(issues[k].line - 1)) issues.splice(k, 1); issues.push(...prose); }
   if (!ast) return dedupe(issues.sort((a, b) => a.line - b.line));
+  const astStart = issues.length;
 
-  const declared = new Set(JS_GLOBALS);
+  const declared = new Set([...JS_GLOBALS, ...extraDeclared]);
   walk(ast, null, (n) => {
     if (n.type === 'VariableDeclarator') patNames(n.id, declared);
     else if (n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') { if (n.id) declared.add(n.id.name); if (n.params) n.params.forEach((p) => patNames(p, declared)); }
@@ -334,7 +376,7 @@ export function checkJS(text, { partial = false } = {}) {
       if (obj && JS_MEMBERS[obj] && !JS_MEMBERS[obj].includes(name)) {
         const sg = suggest(name, JS_MEMBERS[obj]);
         if (sg) issues.push({ line, msg: `У «${obj}» немає «${name}». Можливо, ти мав на увазі «${sg}»? Заміни на ${obj}.${sg}`, detail: `Що тут не так. В об'єкта «${obj}» є готові функції, але «${name}» серед них немає — найближча «${sg}».\n\nЧому це ламає код. У консолі буде TypeError: ${obj}.${name} is not a function, і код зупиниться на цьому рядку.\n\nЩо змінити. Напиши ${obj}.${sg}. Звертай увагу на великі літери: getElementById, а не getElementByID.` });
-      } else if (!JS_PROPS.includes(name) && !userNames.includes(name) && !userProps.has(name) && propCount[name] < 2 && name.length >= 5) {
+      } else if (!JS_PROPS.includes(name) && !userNames.includes(name) && !userProps.has(name) && propCount[name] < 2 && name.length >= 5 && !/\d/.test(name)) {
         const low = JS_PROPS.find((x) => x.toLowerCase() === name.toLowerCase());
         const near = suggest(name, JS_PROPS);
         const sg = low || (near && osa(name.toLowerCase(), near.toLowerCase()) <= 1 ? near : null);
@@ -342,7 +384,8 @@ export function checkJS(text, { partial = false } = {}) {
       }
     }
   });
-  return dedupe(issues.sort((a, b) => a.line - b.line));
+  const keep = issues.filter((x, i) => i < astStart || !proseLines.has(x.line));
+  return dedupe(keep.sort((a, b) => a.line - b.line));
 }
 
 // ——————————————————— CSS ———————————————————

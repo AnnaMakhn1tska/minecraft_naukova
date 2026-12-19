@@ -237,7 +237,7 @@ ipcMain.handle('ask-screen', async () => {
     }
     const img = await grabScreen(3840);
     const r = await ocr.recognize(img, nativeImage, app.getPath('userData'));
-    return { mode: 'ocr', text: r.text, conf: r.conf, code: r.code };
+    return { mode: 'ocr', text: r.text, conf: r.conf, code: r.code, code2: r.code2 };
   } catch (e) { return { error: 'Не вдалося прочитати екран: ' + String(e.message || e) }; }
 });
 ipcMain.on('all-gone', () => { if (visible) stop(); });
