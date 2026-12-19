@@ -37,11 +37,11 @@ async function getWorker(cacheDir) {
 }
 
 // bitmap: BGRA з nativeImage.toBitmap(); готуємо сірий PNG-буфер (темні теми інвертуємо)
-function prepare(img, nativeImage, factor = 1) {
+function prepare(img, nativeImage, factor = 1, absWidth = 0) {
   // дрібний текст коду краще читається, якщо збільшити знімок (так, наприклад, «$» не плутається з «5»)
   const w0 = img.getSize().width;
   const base = w0 < 2400 ? Math.min(w0 * 2, 3200) : w0;
-  const target = Math.round(base * factor);
+  const target = absWidth || Math.round(base * factor);
   if (target !== w0) img = img.resize({ width: target, quality: 'best' });
   const { width, height } = img.getSize();
   const bmp = img.toBitmap();
@@ -59,26 +59,55 @@ function prepare(img, nativeImage, factor = 1) {
   return nativeImage.createFromBitmap(out, { width, height }).toPNG();
 }
 
-async function readOnce(w, img, nativeImage, factor) {
-  const png = prepare(img, nativeImage, factor);
-  const { data } = await w.recognize(png, {}, { blocks: true, text: true });
+function toWords(data) {
   const words = [];
   for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
     if (wd.text && wd.text.trim()) words.push({ t: wd.text, x0: wd.bbox.x0, y0: wd.bbox.y0, x1: wd.bbox.x1, y1: wd.bbox.y1, c: wd.confidence });
   }
+  return words;
+}
+
+async function readOnce(w, img, nativeImage, factor) {
+  const png = prepare(img, nativeImage, factor);
+  const { data } = await w.recognize(png, {}, { blocks: true, text: true });
   let code = null;
-  try { code = layoutCode(words); } catch { code = null; }
+  try { code = layoutCode(toWords(data)); } catch { code = null; }
   return { text: data.text || '', conf: Math.round(data.confidence || 0), code };
 }
 
-// Читаємо знімок двічі в різному масштабі: помилку показуємо, лише якщо обидва прочитання її бачать.
-// Так випадкові «глюки» розпізнавання (зайва лапка, «|» замість «$») не стають вигаданими помилками.
+// Читає лише ділянку редактора (її знайшов перший прохід) у більшому масштабі й режимі «суцільний блок тексту» — так код читається набагато точніше
+async function readRegion(w, img, nativeImage, region, scale) {
+  const { width, height } = img.getSize();
+  const x = Math.max(0, Math.floor(region.x0)), y = Math.max(0, Math.floor(region.y0));
+  const rect = { x, y, width: Math.min(width - x, Math.ceil(region.x1 - region.x0)), height: Math.min(height - y, Math.ceil(region.y1 - region.y0)) };
+  if (rect.width < 40 || rect.height < 10) return null;
+  const crop = img.crop(rect);
+  const target = Math.min(Math.round(rect.width * scale), 3600);
+  const png = prepare(crop, nativeImage, 1, target);
+  const { data } = await w.recognize(png, {}, { blocks: true, text: true });
+  try { return layoutCode(toWords(data)); } catch { return null; }
+}
+
+// 1) читаємо весь екран, щоб знайти редактор (колонку номерів рядків);
+// 2) двічі перечитуємо саме ділянку коду в різному масштабі. Це довше, зате точніше; код і code2 — два незалежні прочитання.
 async function recognize(img, nativeImage, cacheDir) {
   const w = await getWorker(cacheDir);
   const a = await readOnce(w, img, nativeImage, 1);
-  let code2 = null;
-  try { code2 = (await readOnce(w, img, nativeImage, 0.75)).code; } catch { code2 = null; }
-  return { ...a, code2 };
+  if (!a.code || !a.code.region) return { ...a, code: null, code2: null };     // редактора з номерами рядків не знайдено — це не код
+  // область у координатах оригіналу: перший прохід був у масштабі base/w0
+  const w0 = img.getSize().width;
+  const k = (w0 < 2400 ? Math.min(w0 * 2, 3200) : w0) / w0;
+  const r = a.code.region;
+  const region = { x0: r.x0 / k, y0: r.y0 / k, x1: r.x1 / k, y1: r.y1 / k };
+  let c1 = null, c2 = null;
+  try {
+    await w.setParameters({ tessedit_pageseg_mode: '6' });
+    c1 = await readRegion(w, img, nativeImage, region, 3);
+    c2 = await readRegion(w, img, nativeImage, region, 2.4);
+  } catch { /* лишимо перший прохід */ } finally {
+    try { await w.setParameters({ tessedit_pageseg_mode: '3' }); } catch { /* ignore */ }
+  }
+  return { text: a.text, conf: a.conf, code: c1 || a.code, code2: c2 || (c1 ? a.code : null) };
 }
 
 async function shutdown() { if (worker) { try { await worker.terminate(); } catch { /* ignore */ } worker = null; } }

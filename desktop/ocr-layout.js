@@ -2,7 +2,7 @@
 // Усе інше (провідник, вкладки, термінал) відкидається, щоб не вважати його кодом.
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
 
-function layoutCode(words) {
+function layoutMulti(words) {
   const cw = median(words.filter((w) => w.t.length >= 3 && w.c > 60).map((w) => (w.x1 - w.x0) / w.t.length)) || 8;
   const nums = [];
   for (const w of words) {
@@ -74,7 +74,45 @@ function layoutCode(words) {
     if (r.rest) text += (text ? ' ' : '') + r.rest;
     return { n: r.n, text: text.replace(/\s+$/, ''), conf };
   });
+  // де на знімку розташований код — щоб прочитати саме цю ділянку ще раз, точніше
+  const used2 = rows.flatMap((r) => r.ws);
+  if (used2.length) {
+    out.region = {
+      x0: Math.max(0, Math.min(...best.map((g) => g.x0)) - 8),
+      y0: Math.max(0, Math.min(...seq.map((g) => g.cy)) - lineH * 0.8),
+      x1: Math.max(...used2.map((w) => w.x1)) + 12,
+      y1: Math.max(...seq.map((g) => g.cy)) + lineH * 0.8,
+    };
+  }
   return out;
 }
+
+// Файл із одним рядком (новий порожній документ): номер лише один — «1». Шукаємо його осібно й дуже обережно.
+function layoutSingle(words) {
+  const cw = median(words.filter((w) => w.t.length >= 3 && w.c > 60).map((w) => (w.x1 - w.x0) / w.t.length)) || 8;
+  const cands = words.filter((w) => /^[1!lI|]$/.test(w.t.trim())).sort((a, b) => a.y0 - b.y0);
+  for (const c of cands) {
+    const h = Math.max(c.y1 - c.y0, 8);
+    const row = words.filter((w) => w !== c && Math.abs((w.y0 + w.y1) / 2 - (c.y0 + c.y1) / 2) <= h * 0.6 && w.x0 >= c.x1 + 2).sort((a, b) => a.x0 - b.x0);
+    if (!row.length) continue;
+    const gap = row[0].x0 - c.x1;
+    if (gap < 2.5 * cw || gap > 14 * cw) continue;                       // у редакторі між номером і кодом є характерний відступ
+    const left = words.filter((w) => w !== c && Math.abs((w.y0 + w.y1) / 2 - (c.y0 + c.y1) / 2) <= h * 0.6 && w.x1 <= c.x0 && c.x0 - w.x1 < 3 * cw);
+    if (left.length) continue;                                           // біля номера зліва нічого немає (інакше це частина іншого тексту)
+    let text = '';
+    for (const w of row) {
+      const col = Math.max(0, Math.round((w.x0 - row[0].x0) / cw));
+      if (text && col - text.length > 24) break;
+      const wt = w.t.trim();
+      text += col - text.length >= 3 ? ' '.repeat(col - text.length) + wt : (text ? ' ' : '') + wt;
+    }
+    const one = [{ n: 1, text: text.replace(/\s+$/, ''), conf: Math.round(row.reduce((s, w) => s + w.c, 0) / row.length) }];
+    one.region = { x0: Math.max(0, c.x0 - 8), y0: Math.max(0, c.y0 - h * 0.8), x1: Math.max(...row.map((w) => w.x1)) + 12, y1: c.y1 + h * 0.8 };
+    return one;
+  }
+  return null;
+}
+
+function layoutCode(words) { return layoutMulti(words) || layoutSingle(words); }
 
 module.exports = { layoutCode };
