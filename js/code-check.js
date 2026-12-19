@@ -263,9 +263,16 @@ function jsMessage(e, text) {
   const m = e.message.replace(/\s*\(\d+:\d+\)$/, '');
   const tok = (/^[\w$]+|^\S/.exec(text.slice(e.pos)) || [''])[0];
   const tail = '\n\nЧому це ламає код. Це синтаксична помилка: браузер зупиняється на ній і НЕ запускає жоден рядок цього файлу — навіть правильні.';
+  if (/Unexpected token/.test(m) && !text.slice(e.pos).trim()) { const r = jsMessage({ message: 'Unexpected end of input', pos: e.pos }, text); return r; }
+  if (/Unexpected token/.test(m) && tok === '}') return { msg: 'Зайва закриваюча дужка «}» — до неї немає відкриваючої «{». Видали її або додай «{» вище', detail: 'Що тут не так. Закриваюча фігурна дужка «}» зустрілась, а відкритих блоків «{» перед нею вже немає — тобто «}» зайва (або десь вище не вистачає «{», наприклад після if, else чи function).' + tail + '\n\nЩо змінити. Порахуй дужки: скільки «{», стільки й «}». Якщо після else чи if немає «{», додай її: } else {' };
   if (/Unterminated string/.test(m)) return { msg: 'Не закрито лапки в тексті — додай таку саму лапку в кінці', detail: 'Що тут не так. Текст у лапках відкрито, але не закрито: після відкриваючої лапки « \' » або « " » має бути така сама закриваюча.' + tail + '\n\nЩо змінити. Допиши закриваючу лапку в кінці тексту: console.log("привіт");' };
   if (/Unexpected end of input/.test(m)) return { msg: 'Код закінчується раніше, ніж треба: десь не вистачає закриваючої дужки «)», «}» або «]»', detail: 'Що тут не так. Десь відкрито дужку (круглу, фігурну або квадратну), але не закрито — тому код «обривається» посеред думки.' + tail + '\n\nЩо змінити. Порахуй дужки: скільки «(», «{», «[» відкрито — стільки ж «)», «}», «]» має бути закрито. VS Code підсвічує парну дужку, коли ставиш курсор поруч.' };
   if (/already been declared/.test(m)) { const n = /Identifier '([^']+)'/.exec(m)?.[1]; return { msg: `Змінну «${n}» уже оголошено вище — прибери зайве const/let/var`, detail: `Що тут не так. Слова const, let і var СТВОРЮЮТЬ змінну. Змінна «${n}» уже створена вище, а тут ти створюєш її вдруге.${tail}\n\nЩо змінити. Видали слово const/let/var і просто присвой нове значення: ${n} = ...` }; }
+  if (/Unexpected token/.test(m) && /^[;}\]]$/.test(tok)) {
+    const seg = text.slice(text.lastIndexOf('\n', e.pos - 1) + 1, e.pos).replace(/(['"`])(?:\\.|(?!\1).)*\1/g, '""');
+    const open = (seg.match(/\(/g) || []).length - (seg.match(/\)/g) || []).length;
+    if (open > 0) return { msg: `Не закрито дужку «(» — додай «)» перед «${tok}»`, detail: `Що тут не так. У цьому рядку відкрито дужку «(», але закриваючої «)» немає — на «${tok}» браузер зрозумів, що вираз обірвано.` + tail + `\n\nЩо змінити. Додай «)» наприкінці виразу, перед «${tok}», наприклад: console.log("привіт");` };
+  }
   if (/Unexpected token|Unexpected character/.test(m)) {
     const first = !/\S/.test(text.slice(text.lastIndexOf('\n', e.pos - 1) + 1, e.pos));
     return { msg: `Неочікуваний символ «${tok}»: JavaScript не розуміє, що це. Перевір цей рядок і рядок над ним (кома, дужка «)», крапка з комою)${first ? ' — часто помилка саме на рядку вище' : ''}`,
@@ -300,7 +307,7 @@ function patNames(p, set) {
 function junkIssue(n, line) {
   return { line, msg: `«${n}» — це набір випадкових літер, такої змінної чи команди немає. Видали або заміни на справжню назву`, detail: `Що тут не так. «${n}» не схоже ні на команду JavaScript, ні на розумну назву змінної — виглядає як випадково набрані літери.\n\nЧому це ламає код. У консолі буде ReferenceError: ${n} is not defined, і код зупиниться на цьому рядку — наступні рядки не виконаються.\n\nЩо змінити. Видали цей рядок. Якщо це нотатка — зроби коментарем: // ${n}.` };
 }
-export function checkJS(text, { partial = false } = {}) {
+export function checkJS(text, { partial = false, eofOk = false } = {}) {
   const issues = [];
   let ast = null;
   const opts = { ecmaVersion: 'latest', locations: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true, preserveParens: true };
@@ -322,7 +329,7 @@ export function checkJS(text, { partial = false } = {}) {
     const r = tryParse(src);
     if (r.ast) { ast = r.ast; break; }
     const e = r.err;
-    if (partial && isEOF(e, src)) break;
+    if (partial && !eofOk && isEOF(e, src)) break;
     const ln = e.loc?.line || 1;
     if (first) { issues.push({ line: ln, syntax: true, ...jsMessage(e, text) }); first = false; }
     const bad = src.split('\n')[ln - 1] || '';

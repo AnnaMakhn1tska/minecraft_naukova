@@ -38,10 +38,6 @@ function fixQuotes(t) {
     const k = t.lastIndexOf(other);
     if (k > first) return t.slice(0, k) + q1 + t.slice(k + 1);
   }
-  // одна «зайва» лапка в кінці рядка з ; — найімовірніше, розпізнавання згубило закриваючу
-  const sq2 = (t.match(/'/g) || []).length, dq2 = (t.match(/"/g) || []).length;
-  if (sq2 % 2 === 1 && dq2 % 2 === 0 && /;\s*$/.test(t)) return t.replace(/\s*;\s*$/, "';");
-  if (dq2 % 2 === 1 && sq2 % 2 === 0 && /;\s*$/.test(t)) return t.replace(/\s*;\s*$/, '";');
   return t;
 }
 
@@ -75,30 +71,28 @@ function scriptLang(lines) {
 }
 
 const kindOf = (msg) => /не схожий на код/.test(msg) ? 'prose'
-  : /лапк/.test(msg) ? 'quote'
-  : /дужк|Код закінчується/.test(msg) ? 'bracket'
-  : /Неочікуваний|Синтаксична|Після числа/.test(msg) ? 'syntax'
   : /випадкових літер/.test(msg) ? 'junk'
   : /ніде не оголошено|такого імені немає|невідоме ім/.test(msg) ? 'name'
-  : /одна «=»|В умові/.test(msg) ? 'eq'
-  : msg.slice(0, 18);
+  : 'struct';      // лапки, дужки, двокапка, print без дужок, else if, «=» в умові тощо — помилки будови коду
 
 const toRows = (codeRows) => codeRows.filter((r) => r.text.trim())
   .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text.replace(/\s+[|¦]+\s*$/, '').replace(/^\s*[|¦]+\s+/, '').replace(/[‘’‛′`´]/g, "'").replace(/[“”„″]/g, '"')).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
 
 // Шукає помилки в рядках; повертає { found, problems }
 function scan(lines, fromEditor) {
+  // файл видно від першого рядка й він короткий (екран не заповнений) — значить, кінець коду теж на екрані, тож «не закрито дужку» можна перевіряти
+  const eofOk = fromEditor && lines.length > 0 && lines[0].n === 1 && lines.length < 25;
   const g = classify(lines);
   const found = [], problems = [];
   const run = (arr, lang) => {
     if (!arr.length || (arr.length < 2 && lang !== 'html')) return;
     found.push(LANG_NAMES[lang]);
     let res = [];
-    try { res = checkCode(arr.map((l) => l.text).join('\n'), lang, { partial: true }); } catch (e) { return; }
+    try { res = checkCode(arr.map((l) => l.text).join('\n'), lang, { partial: true, eofOk }); } catch (e) { return; }
     if (!fromEditor) res = res.filter((i) => /випадкових літер|В умові одна|мав на увазі/.test(i.msg));   // без редактора на знімку багато стороннього тексту (провідник, вкладки) — показуємо лише найпевніше
     for (const i of res) {
       const l = arr[Math.min(Math.max(i.line, 1), arr.length) - 1];
-      problems.push({ order: l.idx, kind: kindOf(i.msg), msg: i.msg, conf: l.conf, where: where(l), detail: i.detail ? `${where(l)}.\n\n${i.detail}` : undefined });
+      problems.push({ order: l.idx, kind: kindOf(i.msg), msg: i.msg, conf: l.conf, rowText: l.text, shaky: /\S {3,}\S/.test(l.text) || /[|¦]/.test(l.text) || (l.conf !== undefined && l.conf < 85), where: where(l), detail: i.detail ? `${where(l)}.\n\n${i.detail}` : undefined });
     }
   };
   run(g.html, 'html');
@@ -132,20 +126,20 @@ export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = n
     const b = scan(rowsB, true).problems;
     const kA = new Set(problems.map((p) => p.order + ':' + p.kind)), kB = new Set(b.map((p) => p.order + ':' + p.kind));
     const seenA = new Set(lines.map((r) => r.n)), seenB = new Set(rowsB.map((r) => r.n));
-    const junk = (k) => /:(prose|junk)$/.test(k);
-    // звичайні помилки — лише якщо їх бачать ОБИДВА прочитання; «сміття» (випадкові літери, звичайний текст) не буває від збою
-    // розпізнавання, тому його приймаємо й від одного прочитання, якщо друге цей рядок не бачило або теж на нього скаржиться
-    const ok = (p) => { const k = p.order + ':' + p.kind; return kA.has(k) && kB.has(k); };
-    const okJunk = (p, mine, other, seenOther) => { const k = p.order + ':' + p.kind; return junk(k) && mine.has(k) && (other.has(k) || !seenOther.has(p.order)); };
-    const fromA = problems.filter((p) => ok(p) || okJunk(p, kA, kB, seenB));
+    // «сміття» і помилки будови коду (лапки, дужки, двокрапка…): достатньо одного прочитання, якщо друге або теж їх бачить, або цей рядок не розпізнало.
+    // Вигадані імена («не оголошено») — лише коли їх бачать обидва прочитання: саме так виникають хибні помилки.
+    const strong = (k) => /:(prose|junk|struct)$/.test(k);
+    const ok = (p) => { const k = p.order + ':' + p.kind; return kA.has(k) && kB.has(k) && !(p.kind === 'struct' && /\S {3,}\S/.test(p.rowText || '')); };
+    const okOne = (p, mine, other, seenOther) => { const k = p.order + ':' + p.kind; return strong(k) && mine.has(k) && (other.has(k) || !seenOther.has(p.order)) && !(p.kind === 'struct' && p.shaky); };
+    const fromA = problems.filter((p) => ok(p) || okOne(p, kA, kB, seenB)).map((p) => ({ ...p, single: !ok(p) && p.kind === 'struct' }));
     const have = new Set(fromA.map((p) => p.order + ':' + p.kind));
-    const fromB = b.filter((p) => !have.has(p.order + ':' + p.kind) && okJunk(p, kB, kA, seenA));
+    const fromB = b.filter((p) => !have.has(p.order + ':' + p.kind) && okOne(p, kB, kA, seenA)).map((p) => ({ ...p, single: p.kind === 'struct' }));
     problems = [...fromA, ...fromB];
     confirmed = true;
   }
   const withText = problems.map((p) => ({
     ...p,
-    text: `${p.where}: ${p.msg}${!confirmed && p.conf !== undefined && p.conf < 75 ? ' (рядок розпізнано нечітко — можливо, там написано інакше)' : ''}${!confirmed && fromEditor && p.kind !== 'prose' && /^(Неочікуваний символ|Не закрито лапки|Синтаксична помилка|Код закінчується|Після числа)/.test(p.msg) ? ' Якщо в тебе тут усе правильно — я могла неточно розпізнати якийсь символ (лапку, крапку, дужку)' : ''}`,
+    text: `${p.where}: ${p.msg}${!confirmed && p.conf !== undefined && p.conf < 75 ? ' (рядок розпізнано нечітко — можливо, там написано інакше)' : ''}${(!confirmed || p.single) && fromEditor && p.kind === 'struct' && /^(Неочікуваний символ|Не закрито лапки|Синтаксична помилка|Код закінчується|Після числа)/.test(p.msg) ? ' Якщо в тебе тут усе правильно — я могла неточно розпізнати якийсь символ (лапку, крапку, дужку)' : ''}`,
   }));
   const uniq = [...new Map(withText.sort((a, b) => a.order - b.order).map((p) => [p.text, p])).values()].slice(0, 6);
   const items = uniq.map((p) => ({ text: p.text, detail: p.detail }));
