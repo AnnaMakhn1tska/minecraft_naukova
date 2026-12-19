@@ -125,6 +125,72 @@ const hasAssignAtDepth0 = (t) => {
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
 const unclosedDetail = (c) => `Що тут не так. Ти відкрила дужку «${c}», але не закрила її «${CLOSE[c]}». Кожна відкрита дужка має мати пару.\n\nЧому це ламає код. Python (і JavaScript теж) після незакритої дужки чекає продовження виразу, тому «втягує» в неї наступні рядки і зрештою видає SyntaxError: '${c}' was never closed. Програма не запуститься.\n\nЩо змінити. Допиши «${CLOSE[c]}» там, де вираз закінчується. Наприклад: print("привіт") — одна «(» і одна «)». Якщо дужок кілька, порахуй: скільки відкрито, стільки й має бути закрито.`;
 
+
+// ——— «розумні» перевірки: код правильний за синтаксисом, але робить не те, що треба ———
+const evalConst = (expr) => {
+  const e = expr.trim();
+  if (!/^[\d\s.<>=!()+\-*/%]+$|^(?:[\d\s.<>=!()+\-*/%]|True|False|None|and|or|not)+$/.test(e) || !/[<>=]|True|False|None/.test(e)) return undefined;
+  if (/^(True|False)$/.test(e)) return undefined;
+  try {
+    const js = e.replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, 'null').replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\b/g, '!');
+    const v = Function('"use strict"; return (' + js + ');')();
+    return typeof v === 'boolean' ? v : undefined;
+  } catch { return undefined; }
+};
+function pySemantic(raw, lines, partial, add) {
+  const indentOf = (l) => l.match(/^ */)[0].length;
+  const idx = lines.map((l, i) => i).filter((i) => lines[i].trim());
+  // 1) умова, яка завжди істинна чи хибна
+  lines.forEach((s, i) => {
+    const m = /^\s*(if|elif|while)\s+(.+?)\s*:\s*$/.exec(s);
+    if (!m) return;
+    const v = evalConst(raw[i].replace(/^\s*(if|elif|while)\s+/, '').replace(/\s*:\s*$/, ''));
+    if (v === undefined) return;
+    const cond = raw[i].replace(/^\s*(if|elif|while)\s+/, '').replace(/\s*:\s*$/, '').trim();
+    if (v === false) add(i + 1, `Умова «${cond}» завжди хибна — код усередині ${m[1]} ніколи не виконається`, `Що тут не так. Умова «${cond}» складається лише з чисел, тож її результат відомий наперед — він завжди False («ні»). Python ніколи не зайде в блок під «${m[1]}».\n\nЧому це проблема. Код у цьому блоці — мертвий: ти його напишеш, а він ніколи не спрацює. Зазвичай так буває, коли замість змінної залишили число (наприклад, «1 < 0» замість «x < 0»).\n\nЩо змінити. Заміни числа на змінну, яку хочеш перевірити: if x < 0:. Якщо це навмисний тест — залиш, але пам'ятай, що блок не запуститься.`);
+    else if (m[1] !== 'while') add(i + 1, `Умова «${cond}» завжди істинна — гілка else (чи наступні elif) ніколи не виконається`, `Що тут не так. Умова «${cond}» складається лише з чисел, тож вона завжди True («так»). Усе, що нижче в else/elif, ніколи не виконається.\n\nЩо змінити. Перевіряй змінну, а не число: if x > 0:.`);
+  });
+  // 2) ділення на нуль
+  lines.forEach((s, i) => { if (/(?:[/%]|\/\/)\s*0(?![\d.])/.test(s)) add(i + 1, 'Ділення на нуль — Python зупиниться з помилкою ZeroDivisionError', 'Що тут не так. У цьому рядку щось ділиться на 0 (або береться залишок від ділення на 0). У математиці й у Python це заборонено.\n\nЩо змінити. Заміни 0 на інше число або перед діленням перевір: if b != 0:.'); });
+  // 3) рядок + число
+  raw.forEach((l, i) => {
+    if (/^\s*#/.test(l)) return;
+    if (/(["'])(?:(?!\1).)*\1\s*\+\s*\d+(\.\d+)?\s*(?:[)\],]|$)/.test(l) || /(?:^|[(=,\s])\d+(\.\d+)?\s*\+\s*(["'])(?:(?!\3).)*\3/.test(l))
+      add(i + 1, 'Не можна додавати текст і число через «+» — буде TypeError', 'Що тут не так. Python не склеює текст у лапках із числом: "Вік: " + 5 дає помилку «can only concatenate str (not "int") to str».\n\nЩо змінити. 1) Перетвори число на текст: "Вік: " + str(5). 2) Або зручніше: print("Вік:", 5) чи f-рядок: f"Вік: {5}".');
+  });
+  // 4) недосяжний код після return / break / continue / raise
+  for (let k = 0; k + 1 < idx.length; k++) {
+    const i = idx[k], j = idx[k + 1];
+    if (/^\s*(return\b.*|break|continue|raise\b.*)\s*$/.test(lines[i]) && Math.abs(indentOf(raw[j]) - indentOf(raw[i])) <= 1 && !/^\s*(else|elif|except|finally|case)\b/.test(lines[j]) && !/^\s*#/.test(raw[j]))
+      add(j + 1, `Недосяжний код: після «${lines[i].trim().split(/\s/)[0]}» (рядок ${i + 1}) цей рядок ніколи не виконається`, `Що тут не так. «${lines[i].trim().split(/\s/)[0]}» завершує роботу цього блоку чи функції, тому все, що стоїть після нього на тому ж рівні відступу, Python ніколи не побачить.\n\nЩо змінити. Перенеси цей рядок вище за «${lines[i].trim().split(/\s/)[0]}» або видали його.`);
+  }
+  // 5) кількість аргументів у викликах власних функцій
+  const defs = {};
+  lines.forEach((s) => { const m = /^\s*def\s+([A-Za-z_]\w*)\s*\((.*)\)\s*(?:->.*)?:\s*$/.exec(s); if (m) {
+    const ps = m[2].split(',').map((x) => x.trim()).filter(Boolean);
+    if (ps.some((x) => x.startsWith('*'))) { defs[m[1]] = null; return; }
+    defs[m[1]] = { min: ps.filter((x) => !x.includes('=')).length, max: ps.length };
+  } });
+  lines.forEach((s, i) => {
+    if (/^\s*def\s/.test(s)) return;
+    for (const m of s.matchAll(/(?<![\w.])([A-Za-z_]\w*)\s*\(/g)) {
+      const d = defs[m[1]]; if (!d) continue;
+      let depth = 0, n = 0, any = false, j = m.index + m[0].length;
+      for (; j < s.length; j++) { const c = s[j]; if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (depth === 0) break; depth--; } else if (c === ',' && depth === 0) n++; else if (!/\s/.test(c)) any = true; }
+      if (j >= s.length) continue;                       // дужка не закрита в цьому рядку
+      const args = any ? n + 1 : 0;
+      if (/\*\s*\w|=/.test(s.slice(m.index + m[0].length, j)) && /\*/.test(s.slice(m.index + m[0].length, j))) continue;
+      if (args < d.min || args > d.max) add(i + 1, `Функція «${m[1]}» чекає ${d.min === d.max ? d.min : `від ${d.min} до ${d.max}`} ${((d.min === d.max ? d.min : d.max) === 1) ? 'аргумент' : ((d.min === d.max ? d.min : d.max) < 5 && (d.min === d.max ? d.min : d.max) > 1) ? 'аргументи' : 'аргументів'}, а передано ${args}`, `Що тут не так. У def ти описала функцію «${m[1]}» з ${d.min === d.max ? d.min : `${d.min}–${d.max}`} параметрами, а тут її викликано з ${args}. Python зупиниться з TypeError: ${m[1]}() takes ... positional arguments but ${args} were given.\n\nЩо змінити. Передай стільки аргументів, скільки вказано в def (або зміни def).`);
+    }
+  });
+  // 6) відступ: після рядка з «:» наступний рядок має бути зсунутий праворуч
+  for (let k = 0; k + 1 < idx.length; k++) {
+    const i = idx[k], j = idx[k + 1];
+    if (/:\s*$/.test(lines[i]) && /^\s*(if|elif|else|for|while|def|class|try|except|finally|with)\b/.test(lines[i]) && indentOf(raw[j]) <= indentOf(raw[i]) && !/^\s*#/.test(raw[j]) && !/^\s*(else|elif|except|finally)\b/.test(lines[j]))
+      add(j + 1, `Очікується відступ: після рядка ${i + 1} з «:» цей рядок має бути зсунутий праворуч (відступ)`, `Що тут не так. Рядок ${i + 1} закінчується двокрапкою — Python чекає, що далі піде блок коду, зсунутий праворуч на 4 пробіли. А цей рядок стоїть на тому ж рівні.\n\nЩо змінити. Додай 4 пробіли (або Tab) на початку цього рядка — і так усім рядкам блоку. Якщо блок має бути порожнім, напиши в ньому pass.`);
+  }
+}
+
 export function checkPython(text, { partial = false, indent = false } = {}) {
   const raw = text.replace(/\t/g, '    ').split('\n');
   const { out: lines, issues } = maskPython(raw);
@@ -241,6 +307,7 @@ export function checkPython(text, { partial = false, indent = false } = {}) {
   const mlPy = multilineFlags(raw, 'python');
   raw.forEach((l, i) => { const pi = proseIssue(l, i + 1, 'python', mlPy[i]); if (pi) { for (let k = issues.length - 1; k >= 0; k--) if (issues[k].line === i + 1) issues.splice(k, 1); issues.push(pi); } });
   issues.sort((a, b) => a.line - b.line);
+  pySemantic(raw, lines, partial, add);
   return dedupe(issues);
 }
 
@@ -405,6 +472,51 @@ export function checkJS(text, { partial = false, eofOk = false } = {}) {
         if (sg) issues.push({ line, msg: `«.${name}» — схоже на помилку. Можливо, ти мав на увазі «.${sg}»? Заміни на .${sg}`, detail: `Що тут не так. Властивості «.${name}» не існує — схоже на друкарську помилку у «.${sg}».\n\nЧому це ламає код. JavaScript не видасть помилки: просто поверне undefined, тому код працюватиме неправильно, і знайти причину буде важко.\n\nЩо змінити. Напиши .${sg}. Наприклад, довжина масиву — .length (а не .lenght).` });
       }
     }
+  });
+  // ——— «розумні» перевірки: синтаксис правильний, але код робить не те ———
+  const src0 = (n) => text.slice(n.start, n.end);
+  const constVal = (n) => {
+    if (n.type === 'Literal') return n.value;
+    if (n.type === 'ParenthesizedExpression') return constVal(n.expression);
+    if (n.type === 'UnaryExpression' && n.operator === '!') { const v = constVal(n.argument); return v === undefined ? undefined : !v; }
+    if (n.type === 'BinaryExpression' && /^(<|>|<=|>=|==|===|!=|!==)$/.test(n.operator)) {
+      const a = constVal(n.left), b = constVal(n.right);
+      if (a === undefined || b === undefined || typeof a === 'object' || typeof b === 'object') return undefined;
+      return Function('a', 'b', `return a ${n.operator} b`)(a, b);
+    }
+    return undefined;
+  };
+  // рахуємо всі оголошення імені (де завгодно); «const» без змін дозволено лише коли ім'я оголошено рівно один раз у всьому коді
+  const declCount = new Map(), constSet = new Set();
+  const decl = (pat, isConst) => { const st = new Set(); patNames(pat, st); st.forEach((nm) => { declCount.set(nm, (declCount.get(nm) || 0) + 1); if (isConst) constSet.add(nm); }); };
+  walk(ast, null, (n) => {
+    if ((n.type === 'IfStatement' || n.type === 'WhileStatement' || n.type === 'ConditionalExpression') && n.test.type !== 'Literal') {
+      const v = constVal(n.test);
+      if (v !== undefined) {
+        const cond = src0(n.test).replace(/^\(|\)$/g, '');
+        issues.push({ line: n.test.loc.start.line, msg: `Умова «${cond}» завжди ${v ? 'істинна — гілка else ніколи не виконається' : 'хибна — код усередині if ніколи не виконається'}`,
+          detail: `Що тут не так. Умова «${cond}» складається лише з чисел чи значень, тож її результат відомий наперед: завжди ${v ? 'true' : 'false'}.\n\nЧому це проблема. ${v ? 'Гілка else' : 'Блок під if'} — мертвий код: ти його напишеш, а він ніколи не спрацює. Зазвичай так буває, коли замість змінної залишили число («1 < 0» замість «x < 0»).\n\nЩо змінити. Перевіряй змінну: if (x < 0) {…}.` });
+      }
+    }
+    if (n.type === 'BlockStatement' || n.type === 'Program' || n.type === 'SwitchCase') {
+      const body = n.body || n.consequent || [];
+      for (let k = 0; k + 1 < body.length; k++) {
+        if (/^(ReturnStatement|ThrowStatement|BreakStatement|ContinueStatement)$/.test(body[k].type) && body[k + 1].type !== 'FunctionDeclaration')
+          issues.push({ line: body[k + 1].loc.start.line, msg: `Недосяжний код: після «${src0(body[k]).split(/[\s;(]/)[0]}» цей рядок ніколи не виконається`, detail: 'Що тут не так. «return», «throw», «break» і «continue» завершують цей блок, тож усе після них у тому ж блоці JavaScript ніколи не виконає.\n\nЩо змінити. Перенеси рядок вище або видали його.' });
+      }
+    }
+    if (n.type === 'BinaryExpression' && /^[/%]$/.test(n.operator) && n.right.type === 'Literal' && n.right.value === 0)
+      issues.push({ line: n.loc.start.line, msg: 'Ділення на нуль — результат буде Infinity або NaN', detail: 'Що тут не так. Ділення на 0 у JavaScript не дає помилки, але результат — Infinity чи NaN, і далі код працює неправильно.\n\nЩо змінити. Заміни 0 або перевір дільник: if (b !== 0) {…}.' });
+    if (n.type === 'VariableDeclaration') n.declarations.forEach((d) => decl(d.id, n.kind === 'const'));
+    if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type)) { (n.params || []).forEach((q) => decl(q, false)); if (n.id) decl(n.id, false); }
+    if (n.type === 'ClassDeclaration' && n.id) decl(n.id, false);
+    if (n.type === 'CatchClause' && n.param) decl(n.param, false);
+    if (/^Import/.test(n.type) && n.local) decl(n.local, false);
+  });
+  walk(ast, null, (n) => {
+    const t = n.type === 'AssignmentExpression' ? n.left : n.type === 'UpdateExpression' ? n.argument : null;
+    if (t && t.type === 'Identifier' && constSet.has(t.name) && declCount.get(t.name) === 1)
+      issues.push({ line: t.loc.start.line, msg: `«${t.name}» оголошено через const — змінити його значення не можна`, detail: `Що тут не так. Змінна «${t.name}» створена словом const, тобто «стала». JavaScript зупиниться з помилкою «Assignment to constant variable».\n\nЩо змінити. Якщо значення має змінюватись — заміни const на let там, де «${t.name}» оголошено.` });
   });
   const keep = issues.filter((x, i) => i < astStart || !proseLines.has(x.line));
   return dedupe(keep.sort((a, b) => a.line - b.line));

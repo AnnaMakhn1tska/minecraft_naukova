@@ -51,23 +51,28 @@ function layoutMulti(words) {
   const seq = [];
   for (let i = 0; i < best.length; i++) {
     const g = best[i];
-    if (i === 0 && g.n <= 4) for (let n = 1; n < g.n; n++) seq.push({ n, cy: lineYs(g) - (g.n - n) * lineH, rest: '' });      // початок файлу: перші рядки без розпізнаних номерів
+    // початок файлу: перші рядки без розпізнаних номерів. Якщо перший видимий номер 3–4, угорі може бути вже не код, а вкладки й адресний рядок — тоді беремо лише рядки, що починаються там само, де й код
+    if (i === 0 && g.n <= 4) for (let n = 1; n < g.n; n++) seq.push({ n, cy: lineYs(g) - (g.n - n) * lineH, rest: '', upper: g.n > 2 });      // початок файлу: перші рядки без розпізнаних номерів
     if (i > 0) { const p = best[i - 1]; for (let n = p.n + 1; n < g.n; n++) seq.push({ n, cy: lineYs(p) + (n - p.n) * lineH, rest: '' }); }   // пропущені номери (порожні рядки)
     seq.push({ n: g.n, cy: lineYs(g), rest: g.rest });
   }
-  const rows = seq.map((g) => {
+  const rows0 = seq.map((g) => {
     const ws = words.filter((w) => !used.has(w) && Math.abs((w.y0 + w.y1) / 2 - g.cy) <= lineH * 0.45 && w.x0 >= gutterRight + 2).sort((a, b) => a.x0 - b.x0);
-    return { n: g.n, ws, rest: g.rest };
+    return { n: g.n, ws, rest: g.rest, upper: g.upper };
   });
+  const left0 = Math.min(...rows0.filter((r) => !r.upper && r.ws.length).map((r) => r.ws[0].x0), Infinity);
+  const rows = rows0.filter((r) => !r.upper || !r.ws.length || (isFinite(left0) && Math.abs(r.ws[0].x0 - left0) <= 2 * cw));
   const codeLeft = Math.min(...rows.filter((r) => r.ws.length).map((r) => r.ws[0].x0), Infinity);
   const out = rows.map((r) => {
-    let text = '', conf = 100;
+    let text = '', conf = 100, prevEnd = 0;
     if (r.ws.length) {
       for (const w of r.ws) {
-        const col = Math.max(0, Math.round((w.x0 - codeLeft) / cw));
         const wt = w.t.trim();
-        if (text && col - text.length > 24) break;          // далеко праворуч — це вже міні-карта чи смуга прокрутки, а не код
-        text += col - text.length >= 3 ? ' '.repeat(col - text.length) + wt : (text ? ' ' : '') + wt;   // відступ — лише коли він справді великий
+        if (!text) { const col = Math.max(0, Math.round((w.x0 - codeLeft) / cw)); text = (col >= 2 ? ' '.repeat(col) : '') + wt; prevEnd = w.x1; continue; }     // відступ на початку рядка
+        const sp = Math.round((w.x0 - prevEnd) / cw);                                   // пробіли між словами — за реальним проміжком, без накопичення похибки
+        if (sp > 24) break;                                                             // далеко праворуч — це вже міні-карта чи смуга прокрутки, а не код
+        text += (sp >= 3 ? ' '.repeat(Math.min(sp, 12)) : ' ') + wt;
+        prevEnd = w.x1;
       }
       conf = Math.round(r.ws.reduce((s, w) => s + w.c, 0) / r.ws.length);
     }
@@ -79,9 +84,9 @@ function layoutMulti(words) {
   if (used2.length) {
     out.region = {
       x0: Math.max(0, Math.min(...best.map((g) => g.x0)) - 8),
-      y0: Math.max(0, Math.min(...seq.map((g) => g.cy)) - lineH * 0.8),
+      y0: Math.max(0, Math.min(...rows.map((r) => seq.find((g) => g.n === r.n).cy)) - lineH * 0.8),
       x1: Math.max(...used2.map((w) => w.x1)) + 12,
-      y1: Math.max(...seq.map((g) => g.cy)) + lineH * 0.8,
+      y1: Math.max(...rows.map((r) => seq.find((g) => g.n === r.n).cy)) + lineH * 0.8,
     };
   }
   return out;
@@ -99,12 +104,14 @@ function layoutSingle(words) {
     if (gap < 2.5 * cw || gap > 14 * cw) continue;                       // у редакторі між номером і кодом є характерний відступ
     const left = words.filter((w) => w !== c && Math.abs((w.y0 + w.y1) / 2 - (c.y0 + c.y1) / 2) <= h * 0.6 && w.x1 <= c.x0 && c.x0 - w.x1 < 3 * cw);
     if (left.length) continue;                                           // біля номера зліва нічого немає (інакше це частина іншого тексту)
-    let text = '';
+    let text = '', prevEnd = 0;
     for (const w of row) {
-      const col = Math.max(0, Math.round((w.x0 - row[0].x0) / cw));
-      if (text && col - text.length > 24) break;
       const wt = w.t.trim();
-      text += col - text.length >= 3 ? ' '.repeat(col - text.length) + wt : (text ? ' ' : '') + wt;
+      if (!text) { text = wt; prevEnd = w.x1; continue; }
+      const sp = Math.round((w.x0 - prevEnd) / cw);
+      if (sp > 24) break;
+      text += (sp >= 3 ? ' '.repeat(Math.min(sp, 12)) : ' ') + wt;
+      prevEnd = w.x1;
     }
     const one = [{ n: 1, text: text.replace(/\s+$/, ''), conf: Math.round(row.reduce((s, w) => s + w.c, 0) / row.length) }];
     one.region = { x0: Math.max(0, c.x0 - 8), y0: Math.max(0, c.y0 - h * 0.8), x1: Math.max(...row.map((w) => w.x1)) + 12, y1: c.y1 + h * 0.8 };

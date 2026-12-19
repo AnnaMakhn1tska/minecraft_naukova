@@ -46,14 +46,33 @@ function prepare(img, nativeImage, factor = 1, absWidth = 0) {
   const { width, height } = img.getSize();
   const bmp = img.toBitmap();
   const out = Buffer.alloc(width * height * 4);
+  // Кольоровий текст редактора (фіолетові «if/else», зелені коментарі) у звичайних відтінках сірого виходить блідим і читається погано.
+  // Тому беремо найяскравіший канал (темна тема) або найтемніший (світла), розтягуємо контраст між фоном і текстом і робимо текст насиченим.
+  const n = width * height;
   let sum = 0;
-  const step = 16;
-  let cnt = 0;
-  for (let i = 0; i < bmp.length; i += 4 * step) { sum += (bmp[i] + bmp[i + 1] + bmp[i + 2]) / 3; cnt++; }
-  const dark = sum / cnt < 110;
-  for (let i = 0; i < bmp.length; i += 4) {
-    let g = (bmp[i] * 0.114 + bmp[i + 1] * 0.587 + bmp[i + 2] * 0.299);
-    if (dark) g = 255 - g;
+  for (let i = 0; i < bmp.length; i += 4 * 16) sum += (bmp[i] + bmp[i + 1] + bmp[i + 2]) / 3;
+  const dark = sum / (bmp.length / 64) < 110;
+  const v = new Uint8Array(n), hist = new Uint32Array(256);
+  for (let i = 0, j = 0; j < n; i += 4, j++) {
+    const m = dark ? Math.max(bmp[i], bmp[i + 1], bmp[i + 2]) : 255 - Math.min(bmp[i], bmp[i + 1], bmp[i + 2]);
+    v[j] = m; hist[m]++;
+  }
+  // виділений рядок редактора (світла смуга на всю ширину) тримає фон вище звичайного — вирівнюємо фон кожного рядка пікселів за його медіаною
+  const base0 = (() => { const h = new Uint32Array(256); for (let j = 0; j < n; j += 7) h[v[j]]++; let c = 0; const t = n / 7 * 0.3; for (let k = 0; k < 256; k++) { c += h[k]; if (c >= t) return k; } return 0; })();
+  for (let y = 0; y < height; y++) {
+    const h = new Uint32Array(256); const o = y * width;
+    for (let x = 0; x < width; x += 2) h[v[o + x]]++;
+    let c = 0, med = 0; for (let k = 0; k < 256; k++) { c += h[k]; if (c >= width / 4) { med = k; break; } }
+    const lift = med - base0;
+    if (lift > 6) for (let x = 0; x < width; x++) v[o + x] = Math.max(base0, v[o + x] - lift);
+  }
+  for (let j = 0; j < n; j++) { hist[v[j]] = 0; }
+  hist.fill(0); for (let j = 0; j < n; j++) hist[v[j]]++;
+  const pct = (q) => { let c = 0; const t = n * q; for (let k = 0; k < 256; k++) { c += hist[k]; if (c >= t) return k; } return 255; };
+  const bg = pct(0.3), hi = Math.max(pct(0.997), bg + 1);
+  for (let i = 0, j = 0; j < n; i += 4, j++) {
+    const st = Math.min(1, Math.max(0, (v[j] - bg) / (hi - bg)));
+    const g = 255 - Math.pow(st, 0.6) * 255;      // темний текст на світлому тлі
     out[i] = out[i + 1] = out[i + 2] = g; out[i + 3] = 255;
   }
   return nativeImage.createFromBitmap(out, { width, height }).toPNG();
@@ -67,8 +86,8 @@ function toWords(data) {
   return words;
 }
 
-async function readOnce(w, img, nativeImage, factor) {
-  const png = prepare(img, nativeImage, factor);
+async function readOnce(w, img, nativeImage, factor, absWidth = 0) {
+  const png = prepare(img, nativeImage, factor, absWidth);
   const { data } = await w.recognize(png, {}, { blocks: true, text: true });
   let code = null;
   try { code = layoutCode(toWords(data)); } catch { code = null; }
@@ -92,13 +111,21 @@ async function readRegion(w, img, nativeImage, region, scale) {
 // 2) двічі перечитуємо саме ділянку коду в різному масштабі. Це довше, зате точніше; код і code2 — два незалежні прочитання.
 async function recognize(img, nativeImage, cacheDir) {
   const w = await getWorker(cacheDir);
-  const a = await readOnce(w, img, nativeImage, 1);
-  if (!a.code || !a.code.region) return { ...a, code: null, code2: null };     // редактора з номерами рядків не знайдено — це не код
-  // область у координатах оригіналу: перший прохід був у масштабі base/w0
   const w0 = img.getSize().width;
-  const k = (w0 < 2400 ? Math.min(w0 * 2, 3200) : w0) / w0;
+  // 1) пошук редактора: на великому екрані достатньо рідного розміру, на малому збільшуємо; якщо не знайшли — пробуємо ще раз удвічі більшим
+  let a = null, k = 1;
+  for (const target of [w0 >= 1600 ? w0 : Math.min(w0 * 1.6, 2800), Math.min(w0 * 2, 3200)]) {
+    const t = Math.round(target);
+    const cur = await readOnce(w, img, nativeImage, 1, t);
+    const n = cur.code && cur.code.region ? cur.code.length : 0;
+    if (!a || n > (a.code && a.code.region ? a.code.length : 0)) { a = cur; k = t / w0; }
+    if (n >= 3) break;                      // знайшли редактор із кількома рядками — досить; інакше (немає або лише 1–2 рядки) пробуємо більший масштаб
+  }
+  if (!a.code || !a.code.region) return { ...a, code: null, code2: null };     // редактора з номерами рядків не знайдено — це не код
   const r = a.code.region;
   const region = { x0: r.x0 / k, y0: r.y0 / k, x1: r.x1 / k, y1: r.y1 / k };
+  // на першому проході знайшовся лише 1–2 рядки (дрібний шрифт, номери не розпізнались) — розширюємо ділянку вниз: решту рядків знайде точніший прохід
+  if (a.code.length < 3) { const lh = (region.y1 - region.y0) / (a.code.length * 1.6 || 1.6); region.y1 += lh * 40; region.x1 = Math.max(region.x1, region.x0 + (img.getSize().width - region.x0) * 0.6); }
   let c1 = null, c2 = null;
   try {
     await w.setParameters({ tessedit_pageseg_mode: '6' });

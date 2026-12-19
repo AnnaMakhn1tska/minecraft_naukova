@@ -70,14 +70,16 @@ function scriptLang(lines) {
   return py >= js ? 'python' : 'js';
 }
 
-const kindOf = (msg) => /не схожий на код/.test(msg) ? 'prose'
+const kindOf = (msg) => /не схожий на код/.test(msg) ? 'junk'
   : /випадкових літер/.test(msg) ? 'junk'
   : /ніде не оголошено|такого імені немає|невідоме ім/.test(msg) ? 'name'
+  : /Очікується відступ|завжди (хибна|істинна)|Недосяжний|чекає .* аргумент/.test(msg) ? 'strict'
   : 'struct';      // лапки, дужки, двокапка, print без дужок, else if, «=» в умові тощо — помилки будови коду
 
 const isGib = (t) => /^[A-Za-z]{8,}$/.test(t.trim());   // слово з випадкових літер у рядку — це теж «код із помилкою», а не звичайний текст
+const glyphQuote = (t) => { const sq = (t.match(/'/g) || []).length, dq = (t.match(/"/g) || []).length; return t.replace(/[®©™]/g, sq % 2 ? "'" : dq % 2 ? '"' : '$&'); };
 const toRows = (codeRows) => codeRows.filter((r) => r.text.trim())
-  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text.replace(/\s+[|¦]+\s*$/, '').replace(/^\s*[|¦]+\s+/, '').replace(/[‘’‛′`´]/g, "'").replace(/[“”„″]/g, '"')).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
+  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(glyphQuote(r.text.replace(/\s+[|¦]+\s*$/, '').replace(/^\s*[|¦]+\s+/, '').replace(/[‘’‛′`´]/g, "'").replace(/[“”„″‟]/g, '"')).replace(/™/g, '"')).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
 
 // Шукає помилки в рядках; повертає { found, problems }
 function scan(lines, fromEditor) {
