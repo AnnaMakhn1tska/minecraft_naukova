@@ -56,10 +56,14 @@
       ]
     },
     "nsis": {
+      "artifactName": "Minecraft-Bee-Setup.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "Minecraft Bee"
+    },
+    "portable": {
+      "artifactName": "Minecraft-Bee-Portable.${ext}"
     },
     "asarUnpack": [
       "node_modules/tesseract.js/**",

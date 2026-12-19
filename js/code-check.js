@@ -390,6 +390,7 @@ export function checkJS(text, { partial = false, eofOk = false } = {}) {
   const isEOF = (e, src) => /end of input|Unterminated template/.test(e.message) || e.pos >= src.trimEnd().length - 1;
   const lines0 = text.split('\n');
   const extraDeclared = new Set();
+  const badLines = [];
   let src = text, first = true;
   // Якщо рядок зламаний — запам'ятовуємо помилку, «вимикаємо» рядок і читаємо далі, щоб решту коду теж перевірити
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -398,7 +399,9 @@ export function checkJS(text, { partial = false, eofOk = false } = {}) {
     const e = r.err;
     if (partial && !eofOk && isEOF(e, src)) break;
     const ln = e.loc?.line || 1;
-    if (first) { issues.push({ line: ln, syntax: true, ...jsMessage(e, text) }); first = false; }
+    const jm = jsMessage(e, src);
+    if (first || (!isEOF(e, src) && !/Зайва закриваюча|Код закінчується/.test(jm.msg) && !issues.some((x) => x.line === ln))) { issues.push({ line: ln, syntax: true, ...jm }); first = false; }
+    if (!badLines.some((b) => b.line === ln)) badLines.push({ line: ln, text: lines0[ln - 1] || '' });
     const bad = src.split('\n')[ln - 1] || '';
     (bad.match(/[A-Za-z_$][\w$]*/g) || []).forEach((w) => extraDeclared.add(w));
     const jw = (bad.match(/[A-Za-z_$][\w$]*/g) || []).find(isGibberish);
@@ -424,13 +427,15 @@ export function checkJS(text, { partial = false, eofOk = false } = {}) {
   const astStart = issues.length;
 
   const declared = new Set([...JS_GLOBALS, ...extraDeclared]);
+  const declaredAst = new Set(JS_GLOBALS);
+  const both = { add: (x) => { declared.add(x); declaredAst.add(x); return both; } };
   walk(ast, null, (n) => {
-    if (n.type === 'VariableDeclarator') patNames(n.id, declared);
-    else if (n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') { if (n.id) declared.add(n.id.name); if (n.params) n.params.forEach((p) => patNames(p, declared)); }
-    else if (n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression') { if (n.id) declared.add(n.id.name); n.params.forEach((p) => patNames(p, declared)); }
-    else if (n.type === 'ClassExpression' && n.id) declared.add(n.id.name);
-    else if (n.type === 'CatchClause') patNames(n.param, declared);
-    else if (/^Import(Default|Namespace)?Specifier$/.test(n.type)) declared.add(n.local.name);
+    if (n.type === 'VariableDeclarator') patNames(n.id, both);
+    else if (n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') { if (n.id) both.add(n.id.name); if (n.params) n.params.forEach((p) => patNames(p, both)); }
+    else if (n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression') { if (n.id) both.add(n.id.name); n.params.forEach((p) => patNames(p, both)); }
+    else if (n.type === 'ClassExpression' && n.id) both.add(n.id.name);
+    else if (n.type === 'CatchClause') patNames(n.param, both);
+    else if (/^Import(Default|Namespace)?Specifier$/.test(n.type)) both.add(n.local.name);
   });
   const userNames = [...declared].filter((x) => !JS_GLOBALS.includes(x));
   const propCount = {};
@@ -473,6 +478,25 @@ export function checkJS(text, { partial = false, eofOk = false } = {}) {
       }
     }
   });
+  // у зламаних рядках теж шукаємо друкарські помилки в іменах (наприклад «cel» замість «cell»)
+  {
+    const KW = new Set('if else for while return function const let var new this true false null undefined typeof of in do switch case break continue try catch finally throw class extends import export from async await default delete void yield'.split(' '));
+    for (const b of badLines) {
+      const t = b.text.replace(/\/\/.*$/, '').replace(/(['"`])(?:\\.|(?!\1).)*\1?/g, '""');
+      const own = new Set();
+      for (const m of t.matchAll(/\b(?:let|const|var|function|class)\s+([A-Za-z_$][\w$]*)/g)) own.add(m[1]);
+      const pm = /function\s*[\w$]*\s*\(([^)]*)/.exec(t); if (pm) (pm[1].match(/[A-Za-z_$][\w$]*/g) || []).forEach((x) => own.add(x));
+      const done = new Set();
+      for (const m of t.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)(?![\w$])(?!\s*:)/g)) {
+        const nm = m[1];
+        if (nm.length < 3 || KW.has(nm) || declaredAst.has(nm) || own.has(nm) || done.has(nm)) continue;
+        const sg = suggest(nm, [...declaredAst]);
+        if (!sg) continue;
+        done.add(nm);
+        issues.push({ line: b.line, msg: `«${nm}» — такого імені немає. Можливо, ти мав на увазі «${sg}»? Заміни «${nm}» на «${sg}»`, detail: `Що тут не так. JavaScript не знає слова «${nm}». Найімовірніше, це друкарська помилка у «${sg}».\n\nЧому це ламає код. У консолі браузера буде ReferenceError: ${nm} is not defined, і виконання зупиниться на цьому рядку.\n\nЩо змінити. Заміни «${nm}» на «${sg}». Великі й малі літери мають значення.` });
+      }
+    }
+  }
   // ——— «розумні» перевірки: синтаксис правильний, але код робить не те ———
   const src0 = (n) => text.slice(n.start, n.end);
   const constVal = (n) => {

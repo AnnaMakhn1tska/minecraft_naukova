@@ -27,6 +27,28 @@
     </div>
   </main>
 
+  <!-- 1b. Режим: навчання на сайті чи програма -->
+  <main id="screen-mode" class="screen">
+    <div class="panel mode">
+      <h2>Що хочеш зробити?</h2>
+      <div class="mode-grid">
+        <a class="mode-card" href="learn.html">
+          <span class="mode-ico" aria-hidden="true">🎓</span>
+          <b>Пройти навчання на сайті</b>
+          <span>Короткий тест → пишеш гру «Змійка», а бджілка перевіряє код → тест ще раз і результати. Нічого скачувати не треба.</span>
+          <i class="chip">20–30 хв · без установки</i>
+        </a>
+        <button class="mode-card" id="mode-app">
+          <span class="mode-ico" aria-hidden="true">💻</span>
+          <b>Помічник на моєму комп’ютері</b>
+          <span>Бджілка або аксолотль літає поверх усіх програм, зокрема Visual Studio Code, і перевіряє код на екрані.</span>
+          <i class="chip">Windows · програма .exe</i>
+        </button>
+      </div>
+      <p class="small-note">Можна спершу пройти навчання, а програму завантажити пізніше — вона окремо.</p>
+    </div>
+  </main>
+
   <!-- 2. Вибір помічника -->
   <main id="screen-pick" class="screen">
     <div class="panel pick">
@@ -56,8 +78,20 @@
         <button class="btn ghost" id="btn-change">Змінити помічника</button>
       </div>
       <p class="status" id="fun-status" hidden></p>
-      <p class="small-note" id="fun-note">Нічого не з'явилось? Спершу запусти програму Minecraft Bee на комп'ютері (Windows).
-        <a id="dl-link" href="#" target="_blank" rel="noopener">Завантажити програму</a><span id="dl-todo" hidden> (посилання на програму з'явиться, коли її буде опубліковано)</span></p>
+      <p class="small-note" id="fun-note">Нічого не з'явилось? Спершу встановлюй і запусти програму Minecraft Bee (Windows).
+        <a id="dl-link" href="#">Завантажити програму (.exe)</a></p>
+      <details class="install">
+        <summary>Як встановити програму — покроково</summary>
+        <ol>
+          <li>Натисни «Завантажити програму (.exe)» — файл <code>Minecraft-Bee-Setup.exe</code> збережеться в «Завантаження».</li>
+          <li>Відкрий його двічі клацнувши. Windows може показати синє вікно <b>«Windows захистила ваш ПК»</b> — це нормально для нових програм без платного сертифіката. Натисни <b>«Докладніше» → «Все одно виконати»</b>.</li>
+          <li>У програмі встановлення натисни «Далі» → «Встановити». Для роботи не потрібні ні Node.js, ні ключ, ні інтернет.</li>
+          <li>Програма запуститься сама (значок бджілки з’явиться біля годинника). Якщо ні — запусти «Minecraft Bee» з меню «Пуск».</li>
+          <li>Повернись сюди, обери помічника й натисни «Показати помічника». Дозволь браузеру відкрити програму.</li>
+          <li>Відкрий код у Visual Studio Code й <b>клікни на помічника</b> — він перевірить код на екрані.</li>
+        </ol>
+        <p class="small-note">Знімок екрана робиться лише після кліку, обробляється на твоєму комп’ютері й нікуди не надсилається.</p>
+      </details>
       <table class="keys">
         <tr><td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd></td><td>показати / сховати помічника</td></tr>
         <tr><td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>A</kbd></td><td>запитати про екран без кліку</td></tr>
@@ -70,6 +104,18 @@
         3D: <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a>. Minecraft — торгова марка Mojang; проєкт навчальний.</p>
     </div>
   </main>
+
+  <!-- Діалог: програми не знайдено -->
+  <dialog id="dlg-noapp">
+    <h3 style="margin-top:0">Схоже, програми ще немає</h3>
+    <p>Браузер не зміг відкрити Minecraft Bee — найімовірніше, її ще не встановлено на цьому комп’ютері. Що зробимо?</p>
+    <div class="dlg-actions">
+      <a class="btn" id="dlg-download" href="#">Так, завантажити .exe</a>
+      <a class="btn ghost" href="learn.html">Ні, пройти навчання на сайті</a>
+      <button class="btn small ghost" id="dlg-close" type="button">Вже встановлено, спробувати ще</button>
+    </div>
+    <p class="small-note" id="dlg-hint">Після завантаження відкрий файл і дотримуйся кроків у розділі «Як встановити» нижче.</p>
+  </dialog>
 
   <script type="module" src="js/app.js"></script>
 </body>

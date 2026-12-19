@@ -2,16 +2,27 @@
 // а сайт лише керує нею через посилання bee://
 import { PetPreview } from './pet-engine.js';
 
-// Посилання на установник програми (GitHub Releases). Заміни на своє.
-const RELEASES_URL = 'https://github.com/YOUR-NAME/naukova-project/releases/latest';
+// Посилання на установник береться з адреси сайту автоматично: https://ВЛАСНИК.github.io/РЕПО/ → github.com/ВЛАСНИК/РЕПО.
+// Якщо сайт відкрито не з GitHub Pages — впиши свій репозиторій сюди (наприклад 'AnnaMakhn1tska/minecraft_naukova').
+const FALLBACK_REPO = '';
+function repoSlug() {
+  const m = /^([^.]+)\.github\.io$/i.exec(location.hostname);
+  if (m) { const repo = location.pathname.split('/').filter(Boolean)[0]; if (repo) return `${m[1]}/${repo}`; }
+  return FALLBACK_REPO;
+}
+const REPO = repoSlug();
+const RELEASES_URL = REPO ? `https://github.com/${REPO}/releases/latest` : '';
+// Стала назва файлу (див. package.json → artifactName), тому це пряме посилання на найновішу версію
+const DOWNLOAD_URL = REPO ? `https://github.com/${REPO}/releases/latest/download/Minecraft-Bee-Setup.exe` : '';
 
 const NAMES = { bee: ['бджілкою', 'Вона'], axolotl: ['аксолотлем', 'Він'] };
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 let previews = [];
 
-if (/YOUR-NAME/.test(RELEASES_URL)) { $('#dl-link').hidden = true; $('#dl-todo').hidden = false; }   // посилання ще не вказано
-else $('#dl-link').href = RELEASES_URL;
+$('#dl-link').href = DOWNLOAD_URL || '#';
+$('#dlg-download').href = DOWNLOAD_URL || '#';
+if (!DOWNLOAD_URL) { for (const a of [$('#dl-link'), $('#dlg-download')]) a.addEventListener('click', (e) => { e.preventDefault(); alert('Посилання на програму з’явиться, коли сайт буде опубліковано на GitHub Pages і випущено першу версію (Release).'); }); }
 
 function show(id) {
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
@@ -30,27 +41,40 @@ function startPreviews() {
 }
 function stopPreviews() { previews.forEach((p) => p.dispose()); previews = []; }
 
-$('#btn-start').addEventListener('click', () => { show('screen-pick'); startPreviews(); });
+$('#btn-start').addEventListener('click', () => show('screen-mode'));
+$('#mode-app').addEventListener('click', () => { show('screen-pick'); startPreviews(); });
+if (new URLSearchParams(location.search).get('mode') === 'app') { show('screen-pick'); startPreviews(); }
 
 $$('.pick-card').forEach((card) => card.addEventListener('click', () => {
   const kind = card.dataset.kind;
   const [who, she] = NAMES[kind];
   stopPreviews();
+  try { localStorage.setItem('bee-kind', kind); } catch { /* ignore */ }
   $('#fun-title').textContent = `Повеселись з ${who}!`;
   $('#fun-lead').textContent = `${she} вже летить на твій екран. Якщо браузер спитає дозвіл відкрити програму, погодься.`;
   show('screen-fun');
   sendToApp(`bee://pet/${kind}`);          // програма на комп'ютері показує саме цього помічника
 }));
 
+// Відкриваємо програму через bee://. Якщо вона встановлена, браузер ставить діалог «Відкрити Minecraft Bee?» —
+// сторінка втрачає фокус. Якщо за 2 с фокус не зникав, програми, найімовірніше, немає — пропонуємо завантажити.
 function sendToApp(url) {
   const st = $('#fun-status');
   st.hidden = false;
-  st.textContent = 'Команду надіслано програмі. Якщо нічого не з\'явилось — програма не запущена або ще не встановлена.';
+  st.textContent = 'Намагаюсь відкрити програму…';
+  let left = false;
+  const mark = () => { left = true; };
+  window.addEventListener('blur', mark, { once: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) mark(); }, { once: true });
   location.href = url;
+  setTimeout(() => {
+    window.removeEventListener('blur', mark);
+    if (left) { try { localStorage.setItem('bee-app', '1'); } catch { /* ignore */ } st.textContent = 'Команду надіслано програмі. Якщо помічника не видно — запусти «Minecraft Bee» з меню «Пуск».'; return; }
+    st.textContent = 'Програма не відповіла. Можливо, її ще не встановлено.';
+    const d = $('#dlg-noapp'); if (d && d.showModal && !d.open) d.showModal();
+  }, 2000);
 }
-$$('.desk-actions a[href^="bee://"]').forEach((a) => a.addEventListener('click', () => {
-  const st = $('#fun-status'); st.hidden = false;
-  st.textContent = 'Команду надіслано програмі. Якщо нічого не з\'явилось — запусти програму (npm start або встановлена Minecraft Bee).';
-}));
+$('#dlg-close').addEventListener('click', () => $('#dlg-noapp').close());
+$$('.desk-actions a[href^="bee://"]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); sendToApp(a.getAttribute('href')); }));
 
 $('#btn-change').addEventListener('click', () => { show('screen-pick'); startPreviews(); });

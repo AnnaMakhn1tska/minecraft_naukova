@@ -61,8 +61,8 @@ kbd { background: #fff; border: 2px solid var(--ink); border-bottom-width: 4px; 
 .screen { display: none; }
 .screen.active { display: block; animation: fade .35s ease; }
 @keyframes fade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-#screen-start, #screen-pick { min-height: 100vh; padding: 24px 16px; }
-#screen-start.active, #screen-pick.active { display: grid; place-items: center; }
+#screen-start, #screen-pick, #screen-mode { min-height: 100vh; padding: 24px 16px; }
+#screen-start.active, #screen-pick.active, #screen-mode.active { display: grid; place-items: center; }
 
 .hero { max-width: 680px; text-align: center; padding: 34px 30px; }
 .hero .eyebrow { font: 10px var(--pix); color: var(--grass-d); margin: 0 0 14px; }
@@ -114,3 +114,17 @@ dialog label { display: block; font-weight: 600; margin: 10px 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01s !important; transition-duration: .01s !important; }
 }
+
+/* ——— вибір режиму ——— */
+.mode { width: min(780px, 100%); text-align: center; }
+.mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+@media (max-width: 640px) { .mode-grid { grid-template-columns: 1fr; } }
+.mode-card { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; text-decoration: none; color: var(--ink); cursor: pointer; padding: 22px 16px; font: inherit;
+  background: #fff; border: 3px solid var(--ink); border-radius: 6px; box-shadow: var(--shadow); transition: transform .2s ease, box-shadow .2s ease; }
+.mode-card b { font: 12px/1.5 var(--pix); }
+.mode-card span { font-size: 15px; }
+.mode-ico { font-size: 44px; line-height: 1; }
+.mode-card:hover, .mode-card:focus-visible { transform: rotate(var(--tilt)) scale(1.03); box-shadow: 0 0 0 3px var(--gold), 0 0 24px 4px rgba(255, 216, 74, .7), var(--shadow); }
+.install { text-align: left; background: #fff; border: 2px solid var(--ink); border-radius: 6px; padding: 8px 14px; margin: 12px 0; }
+.install summary { cursor: pointer; font-weight: 700; }
+.install ol { padding-left: 20px; } .install li { margin: 6px 0; }

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Навчання з бджілкою — Змійка на JavaScript</title>
+  <meta name="description" content="Короткий тест, гра «Змійка», яку ти пишеш сама, і тест після. Бджілка перевіряє твій код просто на сайті.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/learn.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+  <header class="lbar">
+    <a class="btn small ghost" href="index.html">← На головну</a>
+    <ol id="phases" class="phases" aria-label="Етапи">
+      <li data-ph="intro">Початок</li><li data-ph="pre">Тест до</li><li data-ph="game">Гра</li><li data-ph="post">Тест після</li><li data-ph="result">Результат</li>
+    </ol>
+  </header>
+
+  <!-- Вступ -->
+  <main id="ph-intro" class="phase">
+    <div class="panel narrow">
+      <h1>Напиши гру з бджілкою</h1>
+      <p class="lead">Це коротке навчання: <b>тест → гра «Змійка», яку ти пишеш сама → той самий тест ще раз</b>. Так видно, чого ти навчилась(-вся). Усе відбувається прямо тут — нічого не потрібно завантажувати. Це займає близько 20–30 хвилин.</p>
+      <ul class="plain">
+        <li>Бджілка (або аксолотль) читає твій код і показує <b>всі помилки одразу</b>, з поясненням «що не так, чому це ламає код і що змінити».</li>
+        <li>Клікни на неї — вона перевірить твій код. Або натисни «Перевірити».</li>
+        <li>Є <b>відеоурок</b> (<a href="https://youtu.be/fmUV5pJFWeA" target="_blank" rel="noopener">на YouTube</a>) — він також вбудований у сторінку гри: дивись, повторюй у редакторі, а бджілка перевірить.</li>
+        <li>Є підказки двох рівнів і готовий приклад, але вони рахуються в результатах — спершу спробуй сама.</li>
+      </ul>
+      <h3>Про дані</h3>
+      <p class="small">Відповіді зберігаються <b>лише в цьому браузері</b> (на твоєму пристрої) і нікуди не надсилаються. У кінці ти зможеш скачати файл із результатами. Участь добровільна, ім’я не потрібне: достатньо коду учасника.</p>
+      <label class="field">Код учасника (необов’язково — якщо тобі його дали)
+        <input id="in-code" type="text" maxlength="24" autocomplete="off" placeholder="напр. A-07">
+      </label>
+      <label class="field">Досвід програмування
+        <select id="in-exp">
+          <option value="0">Ніколи не програмувала(-в)</option>
+          <option value="1">Трохи пробувала(-в)</option>
+          <option value="2">Вже писала(-в) код</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="in-consent"> Я розумію, що це навчальне дослідження, і погоджуюсь взяти участь.</label>
+      <div class="row">
+        <button class="btn big" id="btn-begin" disabled>Почати тест</button>
+        <button class="btn ghost" id="btn-resume" hidden>Продовжити, де зупинилась</button>
+      </div>
+      <p class="small-note">Хочеш без експерименту — завантаж програму з бджілкою на комп’ютер на <a href="index.html">головній сторінці</a>.</p>
+    </div>
+  </main>
+
+  <!-- Тест (до і після) -->
+  <main id="ph-test" class="phase" hidden>
+    <div class="panel narrow">
+      <h2 id="test-title">Тест</h2>
+      <p class="small" id="test-lead"></p>
+      <form id="test-form"></form>
+      <div id="test-extra"></div>
+      <p class="status" id="test-status" hidden></p>
+      <div class="row"><button class="btn big" id="btn-test-done">Готово</button></div>
+    </div>
+  </main>
+
+  <!-- Гра -->
+  <main id="ph-game" class="phase" hidden>
+    <div class="gamegrid">
+      <section class="panel lesson" aria-label="Завдання">
+        <div class="steps" id="steps"></div>
+        <h2 id="st-title"></h2>
+        <p class="goal" id="st-goal"></p>
+        <p id="st-task"></p>
+        <div class="hintrow">
+          <button class="btn small ghost" id="btn-h1">Підказка 1</button>
+          <button class="btn small ghost" id="btn-h2">Підказка 2</button>
+          <button class="btn small ghost" id="btn-sol">Приклад коду</button>
+        </div>
+        <div id="st-hint" class="hintbox" hidden></div>
+        <pre id="st-sol" class="solbox" hidden></pre>
+        <button class="btn small ghost" id="btn-insert" hidden>Вставити приклад у редактор</button>
+        <details class="video" id="video-box">
+          <summary>🎬 Відеоурок: як це робиться</summary>
+          <div class="vwrap"><iframe id="video" title="Відеоурок" data-src="https://www.youtube-nocookie.com/embed/fmUV5pJFWeA" loading="lazy" allow="accelerometer; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+          <p class="small-note">Не відтворюється? <a href="https://youtu.be/fmUV5pJFWeA" target="_blank" rel="noopener">Відкрити відео на YouTube</a>. Дивись відео, повторюй у вікні редактора праворуч, а коли застрягнеш — клікни на бджілку.</p>
+        </details>
+      </section>
+
+      <section class="panel editor-panel" aria-label="Редактор коду">
+        <div class="editor-head"><b>Твій код</b> <span id="live" class="live">🐝 …</span></div>
+        <div class="editor">
+          <pre id="gutter" class="gutter" aria-hidden="true"></pre>
+          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Код"></textarea>
+        </div>
+        <div class="row tight">
+          <button class="btn" id="btn-check">🐝 Перевірити</button>
+          <button class="btn ghost" id="btn-run">▶ Запустити гру</button>
+          <button class="btn small ghost" id="btn-reset">Почати код заново</button>
+        </div>
+      </section>
+
+      <section class="side" aria-label="Гра і помічник">
+        <div class="panel gamebox">
+          <div class="score" id="gscore">Клікни «Запустити гру»</div>
+          <iframe id="game" title="Гра" sandbox="allow-scripts" ></iframe>
+          <p class="small-note" id="gnote">Стрілки на клавіатурі керують змійкою — спершу клікни на поле гри.</p>
+        </div>
+        <div class="mascot-wrap">
+          <div id="bubble" class="lb bee" hidden></div>
+          <button class="mascot" id="mascot" aria-label="Помічник: клікни, щоб перевірити код"><canvas id="mascot-cv"></canvas></button>
+        </div>
+      </section>
+    </div>
+    <div class="row center"><button class="btn big" id="btn-finish" hidden>Я закінчила гру → тест після</button>
+      <button class="btn ghost" id="btn-skip" >Пропустити решту й перейти до тесту</button></div>
+  </main>
+
+  <!-- Результати -->
+  <main id="ph-result" class="phase" hidden>
+    <div class="panel wide" id="result"></div>
+  </main>
+
+  <script type="module" src="js/learn.js"></script>
+</body>
+</html>
