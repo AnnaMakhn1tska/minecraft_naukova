@@ -284,7 +284,7 @@ ipcMain.handle('ask-screen', async () => {
     }
     const img = await grabScreen(3840);
     const r = await ocr.recognize(img, nativeImage, app.getPath('userData'));
-    return { mode: 'ocr', text: r.text, conf: r.conf, code: r.code, code2: r.code2 };
+    return { mode: 'ocr', text: r.text, conf: r.conf, code: r.code, code2: r.code2, marks: r.marks || [] };
   } catch (e) { return { error: 'Не вдалося прочитати екран: ' + String(e.message || e) }; }
   finally { analyzing = false; lastAnalysisAt = Date.now(); }
 });

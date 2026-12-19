@@ -589,8 +589,184 @@ export function checkHTML(text, { partial = false } = {}) {
 // ——————————————————— загальне ———————————————————
 export const LANG_NAMES = { python: 'Python', js: 'JavaScript', html: 'HTML', css: 'CSS' };
 
+
+// ——————————————————— додаткові перевірки типових помилок новачків ———————————————————
+const STDLIB = ('abc argparse array ast asyncio base64 bisect calendar cmath collections colorsys copy csv ctypes datetime decimal difflib email enum fractions functools glob gzip hashlib heapq hmac html http importlib inspect io itertools json logging math multiprocessing operator os pathlib pickle platform pprint queue random re secrets select shutil signal smtplib socket sqlite3 ssl statistics string struct subprocess sys tempfile textwrap threading time timeit tkinter turtle types typing unittest urllib uuid warnings weakref webbrowser xml zipfile zlib ' +
+  'numpy pandas requests matplotlib pygame flask django PIL cv2 scipy sklearn torch tensorflow bs4 selenium telebot aiogram discord pytest yaml sqlalchemy openai dotenv colorama tqdm seaborn plotly streamlit kivy pyautogui keyboard mouse psutil pyperclip').split(' ');
+const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+const near = (w, list, max = 2) => { let best = null, bd = 9; for (const x of list) { const d = lev(w.toLowerCase(), x.toLowerCase()); if (d < bd) { bd = d; best = x; } } return bd <= Math.min(max, Math.floor(w.length / 3)) && bd > 0 ? best : null; };
+
+function pyExtra(text, { partial = false, eofOk = false } = {}) {
+  const raw = text.replace(/\t/g, '    ').split('\n');
+  const { out: lines } = maskPython(raw);
+  const out = [];
+  const add = (line, msg, detail) => out.push({ line, msg, detail });
+  const full = !partial || eofOk;          // видно весь файл від початку — можна судити про «ніде не оголошено»
+  const ind = (s) => s.match(/^ */)[0].length;
+  const kinds = new Map();                 // змінна → тип за літералом
+  const counts = {};
+  lines.forEach((s) => { const m = /^\s*([A-Za-z_]\w*)\s*=(?!=)/.exec(s); if (m) counts[m[1]] = (counts[m[1]] || 0) + 1; });
+  lines.forEach((s, i) => {
+    const t = s.trim(); if (!t) return;
+    const R = raw[i];
+    const n = i + 1;
+    // імпорт модуля, якого не існує (друкарська помилка)
+    const im = /^import\s+([A-Za-z_]\w*)\s*(?:,|$|\s+as\b)/.exec(t);
+    if (im && !STDLIB.includes(im[1])) { const sg = near(im[1], STDLIB, 2); if (sg) add(n, `Модуля «${im[1]}» не існує. Можливо, ти мав на увазі «${sg}»? Заміни на import ${sg}`, `Що тут не так. Python шукає модуль «${im[1]}» і не знаходить — схоже на друкарську помилку в «${sg}».\n\nЧому це ламає код. Програма одразу зупиниться з ModuleNotFoundError ще на цьому рядку.\n\nЩо змінити. Напиши import ${sg}.`); }
+    if (/^from\s+\S+\s+import\s*$/.test(t)) add(n, 'Після «import» нічого не написано — додай, що саме імпортувати (наприклад from math import sqrt)');
+    // порівняння замість присвоєння
+    if (/^[A-Za-z_]\w*(\.\w+|\[[^\]]*\])*\s*==\s*[^=]+$/.test(t) && !/^\s*(if|elif|while|return|assert)\b/.test(t)) add(n, 'Тут «==» — це порівняння, воно нічого не зберігає. Якщо хотіла записати значення в змінну, напиши одне «=»', 'Що тут не так. «==» перевіряє, чи рівні два значення, і одразу забуває результат. Щоб записати значення у змінну, треба одне «=».\n\nЧому це ламає код. Змінна не отримає значення, і далі програма працюватиме з тим, що було раніше (або з нічим).\n\nЩо змінити. Заміни «==» на «=».');
+    // обірваний вираз
+    if (/[+\-*/%<>=,]\s*$/.test(t) && !/^\s*#/.test(t) && !/[(\[{,]\s*$/.test(t) && !/\\\s*$/.test(t) && !/^\s*(def|class|if|elif|else|for|while)\b.*:\s*$/.test(t)) {
+      const open = (t.match(/[([{]/g) || []).length - (t.match(/[)\]}]/g) || []).length;
+      if (open <= 0 && /[+\-*/%<>=]\s*$/.test(t)) add(n, 'Рядок закінчується знаком дії — після нього має бути значення, а там порожньо');
+    }
+    if (/;\s*;/.test(t)) add(n, 'Подвійна «;;» — зайва крапка з комою. У Python «;» зазвичай взагалі не потрібна');
+    // return поза функцією
+    if (/^return\b/.test(R)) add(n, '«return» стоїть поза функцією — він має бути всередині def (з відступом)', 'Що тут не так. «return» повертає значення з функції, а тут рядок не належить жодній функції (немає відступу).\n\nЧому це ламає код. Python зупиниться з SyntaxError: \'return\' outside function.\n\nЩо змінити. Або зсунь рядок у тіло def, або заміни return на print(...).');
+    // присвоєння ключовому слову
+    if (/^(True|False|None|print|def|class|if|else|for|while|import|return)\s*=(?!=)/.test(t)) add(n, `«${t.split(/\s*=/)[0]}» — службове слово Python, йому не можна присвоювати значення. Вибери іншу назву змінної`);
+    // дублікати параметрів
+    const df = /^def\s+\w+\s*\(([^)]*)\)/.exec(t);
+    if (df) { const ps = df[1].split(',').map((x) => x.trim().replace(/^\*+/, '').split(/[=:]/)[0].trim()).filter(Boolean); const d = ps.find((x, k) => ps.indexOf(x) !== k); if (d) add(n, `Параметр «${d}» повторюється у функції — назви параметрів мають бути різними`); }
+    // else / elif / except без пари
+    const kw = /^(else|elif|except|finally)\b/.exec(t);
+    if (kw && (full || i > 0)) {
+      const base = ind(R);
+      let j = i - 1; while (j >= 0 && (!lines[j].trim() || ind(raw[j]) > base)) j--;
+      const prev = j >= 0 ? lines[j].trim() : '';
+      const pk = j >= 0 && ind(raw[j]) === base ? /^(if|elif|for|while|try|except)\b/.exec(prev) : null;
+      const okK = kw[1] === 'else' ? pk : kw[1] === 'elif' ? pk && /^(if|elif)$/.test(pk[1]) : pk && /^(try|except)$/.test(pk[1]);
+      if ((j >= 0 || full) && !okK && (full || j >= 0)) add(n, `«${kw[1]}» стоїть без пари — перед ним на цьому ж рівні відступу має бути ${kw[1] === 'except' || kw[1] === 'finally' ? '«try»' : '«if»'}`, `Що тут не так. «${kw[1]}» — продовження блоку ${kw[1] === 'except' || kw[1] === 'finally' ? 'try' : 'if'}, і воно має стояти рівно під ним, з таким самим відступом.\n\nЧому це ламає код. Python не знає, до чого це «${kw[1]}», і зупиняється з SyntaxError.\n\nЩо змінити. Вирівняй «${kw[1]}» по лівому краю з його «${kw[1] === 'except' || kw[1] === 'finally' ? 'try' : 'if'}».`);
+    }
+    // try без except/finally
+    if (/^try\s*:\s*$/.test(t)) {
+      const base = ind(R); let j = i + 1; while (j < lines.length && (!lines[j].trim() || ind(raw[j]) > base)) j++;
+      const hasEnd = j < lines.length ? /^(except|finally)\b/.test(lines[j].trim()) && ind(raw[j]) === base : false;
+      if (!hasEnd && (j < lines.length || !partial || eofOk)) add(n, '«try» без «except» чи «finally» — після блоку try має йти except', 'Що тут не так. «try» пробує виконати код і ловить помилки в «except». Без нього блок не має сенсу.\n\nЧому це ламає код. Python зупиниться з SyntaxError: expected \'except\' or \'finally\' block.\n\nЩо змінити. Додай під блоком try (з тим самим відступом): except Exception: і тіло з відступом.');
+    }
+    // типи за літералами
+    const as = /^([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(t);
+    if (as && counts[as[1]] === 1) {
+      const v = as[2].trim(); const o = raw[i].trim().split('=').slice(1).join('=').trim();
+      if (/^-?\d+(\.\d+)?$/.test(v)) kinds.set(as[1], 'num');
+      else if (/^(["'])/.test(o) && /^(["']).*\1$/.test(o)) kinds.set(as[1], 'str');
+      else if (/^input\s*\(/.test(v)) kinds.set(as[1], 'input');
+      else if (/^\[.*\]$/.test(v) && !/[\[(]/.test(v.slice(1, -1))) kinds.set(as[1], 'list:' + (v.slice(1, -1).trim() ? v.slice(1, -1).split(',').length : 0));
+    }
+  });
+  // відступ, який не збігається з жодним із відкритих блоків
+  if (full) {
+    const st = [0]; let prevColon = false, depth = 0;
+    lines.forEach((s, i) => {
+      if (!s.trim()) return; const k = ind(raw[i]);
+      if (depth === 0) {
+        if (prevColon) { if (k > st[st.length - 1]) st.push(k); }
+        else if (k < st[st.length - 1]) { while (st.length && k < st[st.length - 1]) st.pop(); if (!st.length || st[st.length - 1] !== k) { add(i + 1, 'Відступ цього рядка не збігається з жодним попереднім блоком — вирівняй його з рядком, до якого він належить'); st.push(k); } }
+      }
+      for (const c of s) { if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) depth = Math.max(0, depth - 1); }
+      prevColon = /:\s*$/.test(s.trim());
+    });
+  }
+  // використання змінних із відомим типом
+  lines.forEach((s, i) => {
+    const t = s.trim(); if (!t || /^(def|class)\b/.test(t)) return; const n = i + 1;
+    for (const [v, k] of kinds) {
+      const re = (x) => new RegExp(x.replace(/V/g, v));
+      if (k.startsWith('list:')) { const len = +k.slice(5); const m = re('(?<![\\w.])V\\s*\\[\\s*(\\d+)\\s*\\]').exec(s); if (m && +m[1] >= len) add(n, `У списку «${v}» лише ${len} елем. (індекси 0–${Math.max(0, len - 1)}), а тут звернення до [${m[1]}] — вийде IndexError`, 'Що тут не так. Нумерація в списку починається з 0, тому останній елемент має індекс на 1 менший за довжину.\n\nЧому це ламає код. Python зупиниться з IndexError: list index out of range.\n\nЩо змінити. Використай існуючий індекс або додай елементи в список.'); }
+      if (k === 'num' && re('(?<![\\w.])V\\s*\\.\\s*(append|split|upper|lower|strip|join|replace)\\s*\\(').test(s)) add(n, `«${v}» — число, у чисел немає такого методу (.append, .upper тощо) — вийде AttributeError`);
+      if (k === 'input' && re('(?<![\\w."\'])V\\s*[-+*/<>]\\s*\\d+(?!\\w)|(?<![\\w."\'])\\d+\\s*[-+/<>]\\s*V(?![\\w(.])').test(s) && !/\b(int|float)\s*\(/.test(s.replace(re('V\\s*='), ''))) add(n, `«${v}» отримано з input() — це ТЕКСТ, з числом його не порівняти й не додати. Обгорни: int(${v})`, 'Що тут не так. Функція input() завжди повертає рядок, навіть якщо ти ввела цифри.\n\nЧому це ламає код. Дія «текст + число» дає TypeError, а порівняння «текст > число» теж не працює.\n\nЩо змінити. Перетвори: x = int(input("...")).');
+    }
+    const nums = [...kinds].filter(([, k]) => k === 'num').map(([v]) => v), strs = [...kinds].filter(([, k]) => k === 'str').map(([v]) => v);
+    for (const a of nums) for (const b of strs) if (new RegExp(`(?<![\\w.])(${a}\\s*\\+\\s*${b}|${b}\\s*\\+\\s*${a})(?![\\w(.])`).test(s)) add(n, `Не можна додати число «${a}» і текст «${b}» — вийде TypeError. Перетвори: str(${a}) або int(${b})`);
+  });
+  // змінна ніколи не оголошена (лише коли видно весь файл)
+  if (full) {
+    const declared = new Set([...PY_KW, ...PY_BUILTINS]);
+    const addN = (str) => (str.match(/[A-Za-z_]\w*/g) || []).forEach((x) => declared.add(x));
+    for (const s of lines) {
+      for (const m of s.matchAll(/([A-Za-z_]\w*)\s*(?:[-+*/%&|^@]|\/\/|\*\*|<<|>>)?=(?!=)/g)) declared.add(m[1]);
+      const tup = /^\s*([A-Za-z_][\w\s,*()[\]]*?)\s*=(?!=)/.exec(s); if (tup) addN(tup[1]);
+      for (const m of s.matchAll(/\bfor\s+(.+?)\s+in\b/g)) addN(m[1]);
+      for (const m of s.matchAll(/\bdef\s+(\w+)\s*\(([^)]*)/g)) { declared.add(m[1]); addN(m[2].replace(/=[^,]*/g, '').replace(/:[^,=]*/g, '')); }
+      for (const m of s.matchAll(/\bclass\s+(\w+)/g)) declared.add(m[1]);
+      for (const m of s.matchAll(/\blambda\s*([^:]*):/g)) addN(m[1].replace(/=[^,]*/g, ''));
+      for (const m of s.matchAll(/([A-Za-z_]\w*)\s*:=/g)) declared.add(m[1]);
+      for (const m of s.matchAll(/\bas\s+(\w+)/g)) declared.add(m[1]);
+      const imp = /^\s*import\s+(.+)/.exec(s); if (imp) for (const part of imp[1].split(',')) { const q = part.trim().split(/\s+as\s+/); declared.add((q[1] || q[0].split('.')[0]).trim()); }
+      const frm = /^\s*from\s+\S+\s+import\s+(.+)/.exec(s); if (frm) { if (/\*/.test(frm[1])) return out; for (const part of frm[1].replace(/[()]/g, '').split(',')) { const q = part.trim().split(/\s+as\s+/); declared.add((q[1] || q[0]).trim()); } }
+      for (const m of s.matchAll(/\bglobal\s+(.+)/g)) addN(m[1]);
+    }
+    lines.forEach((s, i) => {
+      const t = s.trim(); if (!t || /^(import|from)\b/.test(t) || t.startsWith('@')) return;
+      const seen = new Set();
+      for (const m of s.matchAll(/(?<![\w.])([A-Za-z_]\w*)(?!\w)(?!\s*=(?!=))/g)) {
+        const nm = m[1];
+        if (declared.has(nm) || seen.has(nm) || /^__\w+__$/.test(nm) || /^(self|cls)$/.test(nm)) continue;
+        if (/^\s*=(?!=)/.test(s.slice(m.index + nm.length)) ) continue;
+        // ім'я аргументу при виклику: f(x=1)
+        if (/^\s*=(?!=)/.test(s.slice(m.index + nm.length))) continue;
+        seen.add(nm);
+        add(i + 1, `Змінну «${nm}» ніде не оголошено — Python не знає, що це. Якщо це текст, візьми його в лапки: "${nm}"; якщо змінна — спершу задай їй значення`, `Що тут не так. «${nm}» не схоже ні на змінну, яку ти створила, ні на команду Python.\n\nЧому це ламає код. Python зупиниться з NameError: name '${nm}' is not defined.\n\nЩо змінити. Якщо ти хотіла вивести слово — візьми його в лапки: print("${nm}"). Якщо це змінна — додай рядок ${nm} = ... вище.`);
+      }
+    });
+  }
+  return out;
+}
+
+// ——— CSS: типові помилки початківця ———
+const CSS_PROPS = ('color background background-color background-image background-size background-position background-repeat border border-top border-bottom border-left border-right border-radius border-color border-width border-style margin margin-top margin-bottom margin-left margin-right padding padding-top padding-bottom padding-left padding-right width height min-width max-width min-height max-height display position top bottom left right float clear z-index overflow overflow-x overflow-y font font-size font-family font-weight font-style line-height letter-spacing text-align text-decoration text-transform text-indent white-space word-break opacity visibility cursor box-shadow text-shadow transition transform animation flex flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-content align-self order gap row-gap column-gap grid grid-template-columns grid-template-rows grid-template-areas grid-area grid-column grid-row grid-gap place-items place-content list-style list-style-type outline object-fit object-position content filter backdrop-filter aspect-ratio box-sizing vertical-align table-layout border-collapse border-spacing resize user-select pointer-events').split(' ');
+const CSS_COLORS = ('red green blue yellow orange purple pink black white gray grey brown cyan magenta lime navy teal maroon olive silver gold aqua fuchsia coral crimson indigo violet turquoise tomato salmon khaki lavender beige ivory orchid plum tan transparent').split(' ');
+const CSS_DISPLAY = 'none block inline inline-block flex inline-flex grid inline-grid table contents'.split(' ');
+const LEN_PROPS = /^(width|height|min-width|max-width|min-height|max-height|margin|margin-top|margin-bottom|margin-left|margin-right|padding|padding-top|padding-bottom|padding-left|padding-right|top|bottom|left|right|font-size|border-radius|gap|row-gap|column-gap|letter-spacing)$/;
+function cssExtra(text) {
+  const out = [];
+  const add = (line, msg, detail) => out.push({ line, msg, detail });
+  const src = text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+  const lines = src.split('\n');
+  let depth = 0, inRule = false;
+  lines.forEach((s, i) => {
+    const n = i + 1;
+    const code = s.replace(/("[^"]*"|'[^']*')/g, '""');
+    if (/@media[^{]*\([^)]*$/.test(code) || /@media[^{]*\([^)]*\{/.test(code)) add(n, 'У @media не закрито дужку «(» — перед «{» має бути «)»');
+    if (/url\([^)]*$/.test(code)) add(n, 'У url( не закрито дужку «)»');
+    const q = (s.match(/"/g) || []).length % 2 || (s.match(/'/g) || []).length % 2;
+    if (q && /:/.test(s)) add(n, 'Не закрито лапки — додай такі самі лапки в кінці тексту');
+    for (const ch of code) { if (ch === '{') depth++; else if (ch === '}') depth = Math.max(0, depth - 1); }
+    // оголошення: «властивість: значення»
+    const body = /^\s*([^{}@][^{}]*?);?\s*$/.exec(code.replace(/^[^{]*\{/, '').replace(/\}.*$/, '')) ;
+    const decl = depth > 0 || /\{/.test(code) ? code.replace(/^[^{]*\{/, '').replace(/\}[^{]*$/, '') : '';
+    if (!decl.trim() || /^\s*@/.test(code)) return;
+    if (/;\s*;/.test(decl)) add(n, 'Подвійна «;;» — зайва крапка з комою, залиши одну');
+    for (const d of decl.split(';')) {
+      const x = d.trim(); if (!x) continue;
+      const m = /^([-\w]*)\s*:\s*(.*)$/.exec(x);
+      if (!m) {
+        if (/^[A-Za-z-]+\s+\S+/.test(x) && !/[{}]/.test(x) && !/^(&|\.|#|[a-z]+\s*[>+~,])/.test(x)) add(n, `Немає двокрапки: «${x.slice(0, 30)}» — між властивістю і значенням має стояти «:» (наприклад color: red;)`);
+        continue;
+      }
+      const [, prop, valRaw] = m; const val = valRaw.trim();
+      if (!prop) { add(n, 'Немає назви властивості перед «:» — напиши, що саме задаєш (наприклад color)'); continue; }
+      if (prop.startsWith('--') || prop.startsWith('-webkit-') || prop.startsWith('-moz-')) continue;
+      if (!CSS_PROPS.includes(prop)) { const sg = near(prop, CSS_PROPS, 2); if (sg) add(n, `Невідома властивість «${prop}». Заміни на «${sg}»`, `Що тут не так. Властивості «${prop}» у CSS немає. Схоже на друкарську помилку у «${sg}».\n\nЧому це ламає стиль. Браузер мовчки ігнорує невідомі властивості — стиль просто не застосується.\n\nЩо змінити. Напиши «${sg}».`); }
+      const hex = /#([0-9A-Za-z]+)\b/.exec(val);
+      if (hex && (![3, 4, 6, 8].includes(hex[1].length) || /[^0-9a-fA-F]/.test(hex[1]))) add(n, `Колір «#${hex[1]}» записано неправильно — hex-колір це 3, 6 (або 4, 8) цифр і літер a–f, наприклад #ff0000`);
+      if (/\d\s+(px|em|rem|%|vh|vw|pt)\b/.test(val)) add(n, `Між числом і одиницею стоїть пробіл («${val.match(/\d+\s+(px|em|rem|%|vh|vw|pt)/)[0]}») — пиши разом: 10px`);
+      if (/%%/.test(val)) add(n, 'Подвійний знак «%%» — залиши один');
+      if (LEN_PROPS.test(prop) && /(^|\s)-?\d*\.?\d+(\s|$)/.test(val) && !/(^|\s)0(\s|$)/.test(val.replace(/\d+\.?\d*(px|em|rem|%|vh|vw|pt)/g, '')) && !/[a-z%]/i.test(val)) add(n, `У «${prop}: ${val}» число без одиниці — додай px (наприклад ${val.split(/\s+/)[0]}px). Без одиниці браузер ігнорує значення`);
+      if (prop === 'margin' || prop === 'padding') if (val.split(/\s+/).length > 4) add(n, `У «${prop}» може бути від 1 до 4 значень, а тут ${val.split(/\s+/).length}`);
+      if (prop === 'display' && !CSS_DISPLAY.includes(val.replace(/\s*!important/, ''))) { const sg = near(val, CSS_DISPLAY, 2); if (sg) add(n, `Значення display «${val}» не існує. Можливо, «${sg}»`); }
+      if (/^(color|background-color|border-color)$/.test(prop) && /^[a-z]+$/i.test(val) && !CSS_COLORS.includes(val.toLowerCase()) && !/^(inherit|initial|unset|currentcolor|revert)$/i.test(val)) { const sg = near(val, CSS_COLORS, 1); if (sg) add(n, `Кольору «${val}» не існує. Можливо, «${sg}»`); }
+    }
+  });
+  return out;
+}
+
+
 export function checkCode(text, lang, opts = {}) {
-  if (lang === 'python') return checkPython(text, { indent: !opts.partial, ...opts });
+  const ex = (f) => { try { return f(); } catch { return []; } };
+  if (lang === 'python') { const a = checkPython(text, { indent: !opts.partial, ...opts }); return dedupe([...a, ...ex(() => pyExtra(text, opts)).filter((e) => !a.some((x) => x.line === e.line && /дужк|лапк|двокрап/.test(x.msg)))]); }
+  if (lang === 'css') { const a = checkCSS(text, opts); return dedupe([...a, ...ex(() => cssExtra(text)).filter((e) => !a.some((x) => x.line === e.line))]); }
   if (lang === 'js') return checkJS(text, opts);
   if (lang === 'html') return checkHTML(text, opts);
   if (lang === 'css') return checkCSS(text, opts);

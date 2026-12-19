@@ -77,7 +77,7 @@ function layoutMulti(words) {
       conf = Math.round(r.ws.reduce((s, w) => s + w.c, 0) / r.ws.length);
     }
     if (r.rest) text += (text ? ' ' : '') + r.rest;
-    return { n: r.n, text: text.replace(/\s+$/, ''), conf };
+    return { n: r.n, text: text.replace(/\s+$/, ''), conf, cy: seq.find((g) => g.n === r.n).cy, lh: lineH };
   });
   // де на знімку розташований код — щоб прочитати саме цю ділянку ще раз, точніше
   const used2 = rows.flatMap((r) => r.ws);

@@ -76,10 +76,12 @@ const kindOf = (msg) => /не схожий на код/.test(msg) ? 'junk'
   : /Очікується відступ|завжди (хибна|істинна)|Недосяжний|чекає .* аргумент/.test(msg) ? 'strict'
   : 'struct';      // лапки, дужки, двокапка, print без дужок, else if, «=» в умові тощо — помилки будови коду
 
-const isGib = (t) => /^[A-Za-z]{8,}$/.test(t.trim());   // слово з випадкових літер у рядку — це теж «код із помилкою», а не звичайний текст
+const isGib = (t) => { const w = t.trim(); return /^[A-Za-z]{8,}$/.test(w) && ((w.match(/[aeiouyAEIOUY]/g) || []).length / w.length < 0.3 || /[a-z][A-Z][a-z]*[A-Z]/.test(w)); };   // слово з випадкових літер у рядку — це теж «код із помилкою», а не звичайний текст
 const glyphQuote = (t) => { const sq = (t.match(/'/g) || []).length, dq = (t.match(/"/g) || []).length; return t.replace(/[®©™]/g, sq % 2 ? "'" : dq % 2 ? '"' : '$&'); };
+// червона хвиля під текстом часто читається як «{» замість «(» — виправляємо лише очевидний випадок: слово{ ... ) без «}»
+const fixParen = (t) => (/\w\{/.test(t) && /\)/.test(t) && !/\}/.test(t) ? t.replace(/(\w)\{\(?/, (m, a) => a + '(') : t);
 const toRows = (codeRows) => codeRows.filter((r) => r.text.trim())
-  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(glyphQuote(r.text.replace(/\s+[|¦]+\s*$/, '').replace(/^\s*[|¦]+\s+/, '').replace(/[‘’‛′`´]/g, "'").replace(/[“”„″‟]/g, '"')).replace(/™/g, '"')).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
+  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixParen(fixQuotes(glyphQuote(r.text.replace(/\s+[|¦]+\s*$/, '').replace(/^\s*[|¦]+\s+/, '').replace(/[‘’‛′`´]/g, "'").replace(/[“”„″‟]/g, '"')).replace(/™/g, '"'))).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
 
 // Шукає помилки в рядках; повертає { found, problems }
 function scan(lines, fromEditor) {
@@ -107,7 +109,7 @@ function scan(lines, fromEditor) {
   return { found, problems };
 }
 
-export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = null) {
+export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = null, marks = []) {
   // головним беремо те прочитання, де розпізнано більше коду
   const size = (r) => (r ? r.reduce((n, x) => n + x.text.trim().length, 0) : 0);
   if (codeRows2 && size(codeRows2) > size(codeRows)) [codeRows, codeRows2] = [codeRows2, codeRows];
@@ -120,7 +122,7 @@ export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = n
   const lines = toRows(codeRows);
   const fromEditor = true;
   const codey = lines.filter((l) => /[{}<>;=()[\]:"']|^\s*(function|const|let|var|import|def|class|return|if|for|else|elif|while|print|console)\b/.test(l.text) || isGib(l.text));
-  if (lines.length >= 3 && codey.length / lines.length < 0.25) {
+  if (!codey.length || (lines.length >= 3 && codey.length / lines.length < 0.25) || (lines.length < 3 && lines.length && codey.length / lines.length < 0.5)) {
     return NOT_CODE('У відкритому файлі я бачу звичайний текст, а не код.');
   }
 
@@ -147,6 +149,17 @@ export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = n
     ...p,
     text: `${p.where}: ${p.msg}${!confirmed && p.conf !== undefined && p.conf < 75 ? ' (рядок розпізнано нечітко — можливо, там написано інакше)' : ''}${(!confirmed || p.single) && fromEditor && p.kind === 'struct' && /^(Неочікуваний символ|Не закрито лапки|Синтаксична помилка|Код закінчується|Після числа)/.test(p.msg) ? ' Якщо в тебе тут усе правильно — я могла неточно розпізнати якийсь символ (лапку, крапку, дужку)' : ''}`,
   }));
+  // підкреслення VS Code (за кольором): додаємо ті, що не збігаються з уже знайденими помилками
+  const rowText = new Map(lines.map((r) => [r.n, r.text.trim()]));
+  const haveRows = new Set(withText.map((p) => p.where && (/\d+/.exec(p.where) || [])[0]));
+  const seenVs = new Set();
+  for (const m of marks || []) {
+    const key = m.n + m.color; if (seenVs.has(key)) continue; seenVs.add(key);
+    if (haveRows.has(String(m.n))) continue;
+    const t = rowText.get(m.n);
+    const red = m.color === 'red';
+    withText.push({ order: m.n, kind: 'vs', where: `Рядок ${m.n}`, text: `Рядок ${m.n}: VS Code ${red ? 'підкреслив це червоним — там помилка' : 'підкреслив це жовтим — там попередження'}${t ? ` («${t.length > 40 ? t.slice(0, 40) + '…' : t}»)` : ''}.`, detail: `Рядок ${m.n}.\n\nЦе не моє здогадування, а підказка самого редактора: хвиляста лінія ${red ? 'червона — це помилка' : 'жовта — це попередження'}. Наведи курсор на підкреслене місце, і VS Code покаже точну причину.` });
+  }
   const uniq = [...new Map(withText.sort((a, b) => a.order - b.order).map((p) => [p.text, p])).values()].slice(0, 12);
   const items = uniq.map((p) => ({ text: p.text, detail: p.detail }));
   const seen = found.length ? `Бачу ${found.join(' і ')}.` : 'Бачу код, але не можу визначити мову.';

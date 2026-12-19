@@ -2,6 +2,7 @@
 const path = require('path');
 const { layoutCode } = require('./ocr-layout');
 const fs = require('fs');
+const { detect } = require('./squiggles');
 
 let worker = null;
 let loading = null;
@@ -125,7 +126,8 @@ async function recognize(img, nativeImage, cacheDir) {
   const r = a.code.region;
   const region = { x0: r.x0 / k, y0: r.y0 / k, x1: r.x1 / k, y1: r.y1 / k };
   // на першому проході знайшовся лише 1–2 рядки (дрібний шрифт, номери не розпізнались) — розширюємо ділянку вниз: решту рядків знайде точніший прохід
-  if (a.code.length < 3) { const lh = (region.y1 - region.y0) / (a.code.length * 1.6 || 1.6); region.y1 += lh * 40; region.x1 = Math.max(region.x1, region.x0 + (img.getSize().width - region.x0) * 0.6); }
+  // перший прохід часто бачить лише верх файлу (бліді номери нижче не розпізнались) — тож завжди читаємо ділянку до низу екрана й на 60 % ширини, щоб не втратити рядки внизу й довгі рядки
+  { const H0 = img.getSize().height, W0 = img.getSize().width; region.y1 = Math.max(region.y1, H0); region.x1 = Math.max(region.x1, region.x0 + (W0 - region.x0) * 0.6); }
   let c1 = null, c2 = null;
   try {
     await w.setParameters({ tessedit_pageseg_mode: '6' });
@@ -134,7 +136,17 @@ async function recognize(img, nativeImage, cacheDir) {
   } catch { /* лишимо перший прохід */ } finally {
     try { await w.setParameters({ tessedit_pageseg_mode: '3' }); } catch { /* ignore */ }
   }
-  return { text: a.text, conf: a.conf, code: c1 || a.code, code2: c2 || (c1 ? a.code : null) };
+  let marks = [];
+  try {
+    const ref = a.code.find((r) => r.cy !== undefined);
+    const lh = (ref && ref.lh ? ref.lh : 20 * k) / k;
+    const ns = [...a.code, ...(c1 || []), ...(c2 || [])].map((r) => r.n);
+    const nmin = Math.min(...ns), nmax = Math.max(...ns);
+    const rows = [];
+    if (ref) for (let n = nmin; n <= nmax; n++) rows.push({ n, cy: ref.cy / k + (n - ref.n) * lh });     // номери рядків підряд, крок — висота рядка
+    if (rows.length) marks = detect(img, rows, lh, region);
+  } catch { marks = []; }
+  return { text: a.text, conf: a.conf, code: c1 || a.code, code2: c2 || (c1 ? a.code : null), marks };
 }
 
 async function shutdown() { if (worker) { try { await worker.terminate(); } catch { /* ignore */ } worker = null; } }
