@@ -1,0 +1,63 @@
+/* Шар улюбленців: прозорий, поверх усього, пропускає кліки */
+.pet-layer {
+  position: fixed; inset: 0; z-index: 9999;
+  pointer-events: none; overflow: hidden;
+}
+.pet-canvas { position: absolute; inset: 0; display: block; }
+html.pet-hover, html.pet-hover * { cursor: grab !important; }
+
+.pet-bubble {
+  position: absolute; left: 0; top: 0;
+  max-width: 320px; min-width: 60px;
+  padding: 10px 16px;
+  --bg: #ee7b12; --tip: 30px;
+  background: var(--bg); color: #fff;
+  font: 600 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  border: 0; outline: 0; box-shadow: none; text-shadow: none;
+  border-radius: 18px;
+  opacity: 0; pointer-events: none;
+  transition: opacity .2s;
+  white-space: pre-wrap; word-wrap: break-word;
+}
+.pet-bubble.bee { --bg: #ee7b12; }
+.pet-bubble.axolotl { --bg: #35a2e6; }
+.pet-bubble.long { max-width: 420px; font-weight: 500; }
+.pet-bubble.show { opacity: 1; }
+.pet-bubble::after {
+  content: ""; position: absolute; left: var(--tip); bottom: -6px;
+  width: 14px; height: 14px; margin-left: -7px;
+  background: var(--bg); border: 0;
+  border-radius: 0 0 4px 0;
+  transform: rotate(45deg);
+}
+.pet-bubble.below::after { bottom: auto; top: -6px; border-radius: 4px 0 0 0; }
+.pet-bubble strong { display: block; margin-bottom: 4px; }
+.pet-bubble ul { margin: 0; padding-left: 18px; }
+.pet-bubble li { margin: 2px 0; }
+.pet-bubble.dots { font-weight: 700; animation: pet-think 1s ease-in-out infinite; }
+@keyframes pet-think { 50% { opacity: .6; } }
+
+/* поява */
+.pet-ring {
+  position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px;
+  border-radius: 50%; border: 4px solid #ffd84a;
+  box-shadow: 0 0 24px 6px rgba(255, 216, 74, .7);
+  animation: pet-ring 1.2s ease-out forwards;
+}
+@keyframes pet-ring {
+  from { transform: scale(.2); opacity: 1; }
+  to { transform: scale(11); opacity: 0; }
+}
+.pet-spark {
+  position: absolute; margin: -10px 0 0 -10px; font-size: 20px; color: #ff5a7a;
+  opacity: 0; animation: pet-spark 1.4s ease-out forwards;
+}
+@keyframes pet-spark {
+  0% { transform: translate(0, 0) scale(.4); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) scale(1.1); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-ring, .pet-spark { animation-duration: .01s; }
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>Налаштування</title>
+  <style>
+    body { margin: 0; padding: 18px; font: 15px/1.5 "Segoe UI", sans-serif; background: #fffbe6; color: #2b2113; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    h2 { font-size: 14px; margin: 18px 0 6px; text-transform: uppercase; letter-spacing: .05em; opacity: .75; }
+    label { display: block; margin: 6px 0; font-weight: 600; }
+    input[type=text], input[type=password] { width: 100%; padding: 7px 9px; border: 2px solid #2b2113; border-radius: 5px; font: inherit; }
+    .row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .row label { font-weight: 500; }
+    button { font: 700 14px "Segoe UI", sans-serif; padding: 9px 16px; border: 3px solid #2b2113; border-radius: 5px; background: #5da33a; color: #fff; cursor: pointer; margin-right: 8px; }
+    button.ghost { background: #f6ecc4; color: #2b2113; }
+    .note { font-size: 13px; opacity: .8; }
+    #status { margin-top: 10px; font-weight: 600; min-height: 1.4em; }
+    kbd { background: #fff; border: 2px solid #2b2113; border-bottom-width: 3px; border-radius: 4px; padding: 0 5px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Minecraft Bee: налаштування</h1>
+
+  <h2>Необов'язково: розумніший аналіз через ШІ</h2>
+  <p class="note">Помічник вже вміє читати екран без ключа (розпізнає текст на комп'ютері й перевіряє типові помилки в коді). Якщо хочете глибшого розуміння, можна вставити власний ключ ШІ-сервісу (Anthropic). Ключ зберігається на цьому комп'ютері в зашифрованому вигляді й надсилається лише ШІ-сервісу. Знімок робиться тільки після кліку по помічнику.</p>
+  <label>Ключ <input type="password" id="key" autocomplete="off" placeholder="sk-ant-…"></label>
+  <div class="note" id="keystate"></div>
+  <label>Модель <input type="text" id="model" placeholder="claude-sonnet-5-5"></label>
+
+  <h2>Система</h2>
+  <label><input type="checkbox" id="autostart"> Запускати разом із Windows</label>
+  <p class="note">Гарячі клавіші: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> старт/стоп, <kbd>A</kbd> запитати про екран, <kbd>F</kbd> режим файлу, <kbd>Q</kbd> вийти.</p>
+
+  <p><button id="save">Зберегти</button><button id="clear" class="ghost">Видалити ключ</button></p>
+  <div id="status"></div>
+  <script src="settings.js"></script>
+</body>
+</html>

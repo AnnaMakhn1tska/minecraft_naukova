@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>Minecraft Bee</title>
+  <link rel="stylesheet" href="../css/pets.css">
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    #filemode {
+      position: fixed; inset: 14px; z-index: 9998; pointer-events: none;
+      border: 4px dashed #ffd84a; border-radius: 10px; background: rgba(255, 216, 74, .12);
+      display: grid; place-items: start center; font: 700 18px "Segoe UI", sans-serif; color: #2b2113;
+    }
+    #filemode[hidden] { display: none; }
+    #filemode div { margin-top: 20px; background: #fffbe6; border: 3px solid #2b2113; border-radius: 6px; padding: 10px 18px; box-shadow: 4px 4px 0 rgba(0,0,0,.3); }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js", "three/addons/": "../vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <div id="filemode" hidden><div>Кинь файл на помічника. Esc — скасувати</div></div>
+  <script type="module" src="overlay.js"></script>
+</body>
+</html>
