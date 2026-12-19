@@ -159,6 +159,7 @@ export async function analyzeFile(file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   const lines = [`Тип: .${ext || '?'}, розмір ${fmtSize(file.size)}`];
   let text = null;
+  let items = null;
 
   if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) {
     const url = URL.createObjectURL(file);
@@ -195,6 +196,7 @@ export async function analyzeFile(file) {
       if (iss.length) {
         lines.push(`✗ Знайдено ${iss.length} ${plural(iss.length, 'помилку', 'помилки', 'помилок')} (${LANG_NAMES[lang]}):`);
         lines.push(...iss.slice(0, 10).map((i) => `Рядок ${i.line}: ${i.msg}`));
+        items = iss.slice(0, 10).map((i) => ({ text: `Рядок ${i.line}: ${i.msg}`, detail: i.detail ? `Рядок ${i.line}.\n\n${i.detail}` : undefined }));
         if (iss.length > 10) lines.push(`…і ще ${iss.length - 10}`);
       } else lines.push(`✓ Помилок не знайдено (${LANG_NAMES[lang]})`);
       if (lang === 'js') lines.push(`Функцій: ${(text.match(/\bfunction\b|=>/g) || []).length}, console.log: ${(text.match(/console\.log/g) || []).length}`);
@@ -205,7 +207,7 @@ export async function analyzeFile(file) {
     } else if (ext === 'md' || ext === 'txt') {
       lines.push(`Слів: ${(text.match(/\S+/g) || []).length}` + (ext === 'md' ? `, заголовків: ${(text.match(/^#{1,6}\s/gm) || []).length}` : ''));
     }
-    return { title: `Файл «${file.name}»`, lines, text };
+    return { title: `Файл «${file.name}»`, lines, items: items ? [...lines.filter((l) => !/^Рядок \d+:/.test(l)).slice(0, 2).map((t) => ({ text: t })), ...items, ...lines.filter((l) => !/^Рядок \d+:/.test(l)).slice(2).map((t) => ({ text: t }))] : null, text };
   }
 
   lines.push('Цей формат я не вмію читати вглиб, але можу назвати тип і розмір.');

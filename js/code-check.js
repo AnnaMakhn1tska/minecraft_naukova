@@ -27,6 +27,27 @@ function suggest(word, list) {
   }
   return d <= (word.length <= 6 ? 1 : 2) ? best : null;
 }
+// Набір випадкових літер на кшталт «whjekjbvnfgkuw4evg» чи «bgtfhgfhgg»
+const isGibberish = (w) => w.length >= 6 && (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(w) || /[a-z]\d+[a-z]/i.test(w) && !/[aeiou]/i.test(w.replace(/\d/g, '')));
+const JS_STARTERS = new Set('const let var function return if else for while do class import export new throw typeof delete async await yield break continue switch case default try catch finally void in of extends static get set'.split(' '));
+const PY_STARTERS = new Set('def class import from return raise del global nonlocal assert pass async await yield lambda not is in and or if for while with else elif try except finally match case print break continue'.split(' '));
+// Рядок із кількох простих слів поспіль без жодного знака («hi amigo ...»): у коді такого не буває
+function proseIssue(rawLine, line, lang) {
+  const t = rawLine.replace(/\/\/.*$|#.*$/, '').trim();
+  const m = /^([A-Za-z_]\w*)(\s+[A-Za-z_]\w*)+\s*;?$/.exec(t);
+  if (!m) return null;
+  const first = m[1];
+  if ((lang === 'js' ? JS_STARTERS : PY_STARTERS).has(first)) return null;
+  const words = t.replace(/;$/, '').split(/\s+/);
+  const junk = words.filter(isGibberish);
+  const shown = t.length > 40 ? t.slice(0, 40) + '…' : t;
+  const where = lang === 'js' ? 'JavaScript' : 'Python';
+  return {
+    line,
+    msg: `Цей рядок не схожий на код: «${shown}». ${where} не знає такої команди${junk.length ? `, а «${junk[0]}» — це набір випадкових літер` : ''}. Видали рядок або зроби його коментарем`,
+    detail: `Що тут не так. ${where} читає код рядок за рядком і чекає або команду (${lang === 'js' ? 'const, let, function, console.log(...)' : 'print(...), def, if, for'}), або дію зі змінною (x = 5). Рядок «${shown}» — це просто слова через пробіл: ${where} не розуміє, що з ними робити.${junk.length ? ` Слово «${junk[0]}» взагалі не схоже на справжню назву — схоже, що це випадково набрані літери.` : ''}\n\nЧому це ламає код. ${lang === 'js' ? 'Це синтаксична помилка (Unexpected identifier). Браузер зупиняється на ній і НЕ запускає жоден рядок файлу — навіть правильні.' : 'Це SyntaxError: invalid syntax. Python не запустить програму взагалі, доки цей рядок на місці.'}\n\nЩо змінити. 1) Якщо рядок випадковий — просто видали його. 2) Якщо це нотатка для себе — зроби коментарем: ${lang === 'js' ? '// ' : '# '}${shown}. 3) Якщо хотіла вивести текст на екран — візьми його в лапки: ${lang === 'js' ? `console.log("${shown}")` : `print("${shown}")`}.`,
+  };
+}
 const lineOf = (text, pos) => text.slice(0, pos).split('\n').length;
 const blank = (s) => s.replace(/[^\n]/g, ' ');
 
@@ -64,7 +85,7 @@ function maskPython(lines) {
       }
       s += c; k++;
     }
-    if (q) issues.push({ line: i + 1, msg: `Не закрито лапки (${q}) — додай такі самі лапки в кінці тексту` });
+    if (q) issues.push({ line: i + 1, msg: `Не закрито лапки (${q}) — додай такі самі лапки в кінці тексту`, detail: `Що тут не так. У цьому рядку є відкриваюча лапка ${q}, але закриваючої немає. Python читає все після лапки як текст, доки не зустріне таку саму лапку, тому «з'їдає» решту рядка (а іноді й наступні).\n\nЧому це ламає код. Програма зупиниться з помилкою SyntaxError: unterminated string literal і не запуститься.\n\nЩо змінити. Додай ${q} у кінці тексту, наприклад: print(${q}привіт${q}). Лапки завжди йдуть парою.` });
     out.push(s);
   });
   return { out, issues };
@@ -78,10 +99,13 @@ const hasAssignAtDepth0 = (t) => {
   return false;
 };
 
+const CLOSE = { '(': ')', '[': ']', '{': '}' };
+const unclosedDetail = (c) => `Що тут не так. Ти відкрила дужку «${c}», але не закрила її «${CLOSE[c]}». Кожна відкрита дужка має мати пару.\n\nЧому це ламає код. Python (і JavaScript теж) після незакритої дужки чекає продовження виразу, тому «втягує» в неї наступні рядки і зрештою видає SyntaxError: '${c}' was never closed. Програма не запуститься.\n\nЩо змінити. Допиши «${CLOSE[c]}» там, де вираз закінчується. Наприклад: print("привіт") — одна «(» і одна «)». Якщо дужок кілька, порахуй: скільки відкрито, стільки й має бути закрито.`;
+
 export function checkPython(text, { partial = false, indent = false } = {}) {
   const raw = text.replace(/\t/g, '    ').split('\n');
   const { out: lines, issues } = maskPython(raw);
-  const add = (line, msg) => issues.push({ line, msg });
+  const add = (line, msg, detail) => issues.push({ line, msg, detail });
 
   // дужки
   const stack = [];
@@ -103,22 +127,22 @@ export function checkPython(text, { partial = false, indent = false } = {}) {
       const nx = (lines[j] || '').trim();
       if (!nx || !/^[)\]}.+\-*/|&]/.test(nx)) {
         const b = mine[mine.length - 1];
-        add(i + 1, `Не закрито дужку «${b.c}» — додай «${{ '(': ')', '[': ']', '{': '}' }[b.c]}» в кінці рядка`);
+        add(i + 1, `Не закрито дужку «${b.c}» — додай «${{ '(': ')', '[': ']', '{': '}' }[b.c]}» в кінці рядка`, unclosedDetail(b.c));
         stack.length = before;
       }
     }
   });
-  if (!partial) for (const b of stack) add(b.line, `Не закрито дужку «${b.c}» — додай «${{ '(': ')', '[': ']', '{': '}' }[b.c]}»`);
+  if (!partial) for (const b of stack) add(b.line, `Не закрито дужку «${b.c}» — додай «${{ '(': ')', '[': ']', '{': '}' }[b.c]}»`, unclosedDetail(b.c));
 
   // двокрапки, = в умові, print без дужок, else if
   lines.forEach((s, i) => {
     const t = s.trim();
     if (!t) return;
     const m = /^(if|elif|else|for|while|def|class|try|except|finally|with)\b/.exec(t);
-    if (m && !colonAtDepth0(t) && !issues.some((x) => x.line === i + 1 && /дужк/.test(x.msg))) add(i + 1, `У кінці рядка з «${m[1]}» не вистачає двокрапки «:». Додай «:» наприкінці`);
-    if (/^(if|elif|while)\b/.test(t) && hasAssignAtDepth0(t)) add(i + 1, 'В умові одна «=» — це присвоєння. Для порівняння пиши «==», наприклад: if x == 5:');
-    if (/^else\s+if\b/.test(t)) add(i + 1, 'У Python пишуть «elif», а не «else if»');
-    if (/^print\s+[^(=\s]/.test(t) || /^print\s*"/.test(t)) add(i + 1, 'У Python 3 print пишуть з дужками: print(...)');
+    if (m && !colonAtDepth0(t) && !issues.some((x) => x.line === i + 1 && /дужк/.test(x.msg))) add(i + 1, `У кінці рядка з «${m[1]}» не вистачає двокрапки «:». Додай «:» наприкінці`, `Що тут не так. Після «${m[1]}» Python чекає двокрапку: вона означає «далі йде блок команд, які виконаються в цьому випадку».\n\nЧому це ламає код. Без «:» буде SyntaxError: expected ':' — програма не запуститься.\n\nЩо змінити. Допиши «:» в кінець рядка, а команди під ним зсунь на 4 пробіли вправо. Приклад:\nif x > 5:\n    print("багато")`);
+    if (/^(if|elif|while)\b/.test(t) && hasAssignAtDepth0(t)) add(i + 1, 'В умові одна «=» — це присвоєння. Для порівняння пиши «==», наприклад: if x == 5:', 'Що тут не так. Один знак «=» ЗАПИСУЄ значення у змінну (x = 5 — «поклади 5 в x»). А умова має ПЕРЕВІРЯТИ, чи рівні значення, — для цього треба два знаки «==».\n\nЧому це ламає код. Python видасть SyntaxError і не запустить програму.\n\nЩо змінити. Заміни «=» на «==»: if x == 5:');
+    if (/^else\s+if\b/.test(t)) add(i + 1, 'У Python пишуть «elif», а не «else if»', 'Що тут не так. У деяких мовах (JavaScript, C) пишуть «else if», але в Python для «інакше, якщо» є одне слово — elif.\n\nЧому це ламає код. «else if x > 2:» — SyntaxError, програма не запуститься.\n\nЩо змінити. Напиши: elif x > 2:');
+    if (/^print\s+[^(=\s]/.test(t) || /^print\s*"/.test(t)) add(i + 1, 'У Python 3 print пишуть з дужками: print(...)', 'Що тут не так. У старому Python 2 можна було писати print "текст", але в Python 3 print — це функція, і її викликають з дужками.\n\nЩо змінити. Напиши: print("текст")');
     if (/^(def|class)\s+\d/.test(t)) add(i + 1, 'Назва не може починатись із цифри');
   });
 
@@ -170,7 +194,7 @@ export function checkPython(text, { partial = false, indent = false } = {}) {
       const [, recv, name] = m;
       if (imported.has(recv) || !declared.has(recv) || /^class\s/m.test(lines.join('\n')) || PY_METHODS.includes(name) || userDefs.has(name) || declared.has(name)) continue;
       const sg = osa(name.toLowerCase(), (suggest(name, PY_METHODS) || '~~~~~~~~~~').toLowerCase()) <= 1 ? suggest(name, PY_METHODS) : null;
-      if (sg) add(i + 1, `У «${recv}» немає методу «${name}». Можливо, ти мав на увазі «${sg}»? Заміни на ${recv}.${sg}(...)`);
+      if (sg) add(i + 1, `У «${recv}» немає методу «${name}». Можливо, ти мав на увазі «${sg}»? Заміни на ${recv}.${sg}(...)`, `Що тут не так. У списків, рядків і словників Python є готові методи. Назви «${name}» серед них немає, найближча — «${sg}».\n\nЧому це ламає код. Програма зупиниться з AttributeError: object has no attribute '${name}'.\n\nЩо змінити. Напиши ${recv}.${sg}(...). Великі й малі літери теж мають значення.`);
     }
     for (const m of s.matchAll(/(?<![\w.])([A-Za-z_]\w*)/g)) {
       const name = m[1];
@@ -180,16 +204,18 @@ export function checkPython(text, { partial = false, indent = false } = {}) {
       if (reported.has(key)) continue;
       reported.add(key);
       const called = /^\s*\(/.test(s.slice(m.index + name.length));
-      if (PY_ALIAS[name]) { add(i + 1, PY_ALIAS[name]); continue; }
+      if (PY_ALIAS[name]) { add(i + 1, PY_ALIAS[name], `Що тут не так. «${name}» — слово з іншої мови програмування, у Python його немає.\n\nЧому це ламає код. Python не знає такого імені й зупиниться з NameError: name '${name}' is not defined.\n\nЩо змінити. ${PY_ALIAS[name]}.`); continue; }
+      if (isGibberish(name)) { add(i + 1, `«${name}» — це набір випадкових літер, такої змінної чи команди немає. Видали або заміни на справжню назву`, `Що тут не так. «${name}» не схоже ні на команду Python, ні на розумну назву змінної — виглядає як випадково набрані літери.\n\nЧому це ламає код. Python зупиниться з NameError: name '${name}' is not defined, і всі рядки нижче не виконаються.\n\nЩо змінити. Видали це слово. Якщо хотіла щось вивести, візьми в лапки: print("текст").`); continue; }
       if (/^[A-Z]/.test(name) && !suggest(name, PY_BUILTINS.filter((x) => /^[A-Z]/.test(x)))) continue;   // схоже на клас з іншого місця
       const sg = suggest(name, pool);
-      if (sg) { add(i + 1, `«${name}» — такого ${called ? 'виклику' : 'імені'} немає. Можливо, ти мав на увазі «${sg}»? Заміни «${name}» на «${sg}»`); continue; }
+      if (sg) { add(i + 1, `«${name}» — такого ${called ? 'виклику' : 'імені'} немає. Можливо, ти мав на увазі «${sg}»? Заміни «${name}» на «${sg}»`, `Що тут не так. Python не знає слова «${name}». Найімовірніше, це друкарська помилка у «${sg}».\n\nЧому це ламає код. Програма зупиниться з NameError: name '${name}' is not defined, і всі рядки нижче не виконаються.\n\nЩо змінити. Заміни «${name}» на «${sg}». Звертай увагу на кожну літеру та на великі/малі літери: print і Print — різні слова.`); continue; }
       if (name.length < 3) continue;
-      if (called) add(i + 1, `Функції «${name}» немає: її не створено через def${partial ? ' (на екрані)' : ''} і це не вбудована функція Python. Перевір назву`);
-      else add(i + 1, `«${name}» — невідоме ім'я${partial ? ' (якщо її не оголошено вище на екрані)' : ''}. Якщо це текст, візьми його в лапки: "${name}". Якщо це змінна — спершу створи її: ${name} = ...`);
+      if (called) add(i + 1, `Функції «${name}» немає: її не створено через def${partial ? ' (на екрані)' : ''} і це не вбудована функція Python. Перевір назву`, `Що тут не так. Ти викликаєш «${name}(...)», але Python не знає такої функції: її не створено через def і вона не вбудована.\n\nЧому це ламає код. NameError: name '${name}' is not defined — програма зупиниться на цьому рядку.\n\nЩо змінити. Перевір назву (можливо, друкарська помилка) або створи функцію: def ${name}(): ...`);
+      else add(i + 1, `«${name}» — невідоме ім'я${partial ? ' (якщо її не оголошено вище на екрані)' : ''}. Якщо це текст, візьми його в лапки: "${name}". Якщо це змінна — спершу створи її: ${name} = ...`, `Що тут не так. Без лапок Python вважає «${name}» назвою змінної чи функції й шукає її. Такої немає.\n\nЧому це ламає код. NameError: name '${name}' is not defined — програма зупиниться на цьому рядку. Так буває, коли слово хотіли вивести як текст, але забули лапки.\n\nЩо змінити. Якщо це текст: print("${name}"). Якщо це змінна: спершу створи її вище: ${name} = 5, і лише потім використовуй.`);
     }
   });
 
+  raw.forEach((l, i) => { const pi = proseIssue(l, i + 1, 'python'); if (pi) { for (let k = issues.length - 1; k >= 0; k--) if (issues[k].line === i + 1) issues.splice(k, 1); issues.push(pi); } });
   issues.sort((a, b) => a.line - b.line);
   return dedupe(issues);
 }
@@ -212,18 +238,20 @@ const JS_PROPS = ('scrollTo scrollBy scrollIntoView types files items dataTransf
 function jsMessage(e, text) {
   const m = e.message.replace(/\s*\(\d+:\d+\)$/, '');
   const tok = (/^[\w$]+|^\S/.exec(text.slice(e.pos)) || [''])[0];
-  if (/Unterminated string/.test(m)) return 'Не закрито лапки в тексті — додай таку саму лапку в кінці';
-  if (/Unexpected end of input/.test(m)) return 'Код закінчується раніше, ніж треба: десь не вистачає закриваючої дужки «)», «}» або «]»';
-  if (/already been declared/.test(m)) return `${m.replace("Identifier '", 'Змінну «').replace("' has already been declared", '» уже оголошено вище — прибери зайве const/let/var')}`;
-  if (/Unexpected token/.test(m) || /Unexpected character/.test(m)) {
-    const prev = lineOf(text, e.pos) > 1;
+  const tail = '\n\nЧому це ламає код. Це синтаксична помилка: браузер зупиняється на ній і НЕ запускає жоден рядок цього файлу — навіть правильні.';
+  if (/Unterminated string/.test(m)) return { msg: 'Не закрито лапки в тексті — додай таку саму лапку в кінці', detail: 'Що тут не так. Текст у лапках відкрито, але не закрито: після відкриваючої лапки « \' » або « " » має бути така сама закриваюча.' + tail + '\n\nЩо змінити. Допиши закриваючу лапку в кінці тексту: console.log("привіт");' };
+  if (/Unexpected end of input/.test(m)) return { msg: 'Код закінчується раніше, ніж треба: десь не вистачає закриваючої дужки «)», «}» або «]»', detail: 'Що тут не так. Десь відкрито дужку (круглу, фігурну або квадратну), але не закрито — тому код «обривається» посеред думки.' + tail + '\n\nЩо змінити. Порахуй дужки: скільки «(», «{», «[» відкрито — стільки ж «)», «}», «]» має бути закрито. VS Code підсвічує парну дужку, коли ставиш курсор поруч.' };
+  if (/already been declared/.test(m)) { const n = /Identifier '([^']+)'/.exec(m)?.[1]; return { msg: `Змінну «${n}» уже оголошено вище — прибери зайве const/let/var`, detail: `Що тут не так. Слова const, let і var СТВОРЮЮТЬ змінну. Змінна «${n}» уже створена вище, а тут ти створюєш її вдруге.${tail}\n\nЩо змінити. Видали слово const/let/var і просто присвой нове значення: ${n} = ...` }; }
+  if (/Unexpected token|Unexpected character/.test(m)) {
     const first = !/\S/.test(text.slice(text.lastIndexOf('\n', e.pos - 1) + 1, e.pos));
-    return `Неочікуваний символ «${tok}»: перевір, чи не пропущено кому, дужку «)» або крапку з комою перед ним${first && prev ? ' (часто помилка на рядку вище)' : ''}`;
+    return { msg: `Неочікуваний символ «${tok}»: JavaScript не розуміє, що це. Перевір цей рядок і рядок над ним (кома, дужка «)», крапка з комою)${first ? ' — часто помилка саме на рядку вище' : ''}`,
+      detail: `Що тут не так. Браузер читає код по одному слову й на «${tok}» зупинився: за правилами мови тут не може бути такого символу чи слова. Найчастіші причини: 1) пропущено кому між елементами або аргументами; 2) не закрито «)» чи «}» на попередньому рядку; 3) у код потрапив звичайний текст чи випадкові символи.${tail}\n\nЩо змінити. Подивись на цей рядок і на попередній. Закрий дужки, поклади коми, а сторонній текст видали або зроби коментарем: // текст.` };
   }
-  if (/Missing catch or finally/.test(m)) return 'Після try потрібен catch або finally';
-  if (/Unterminated template/.test(m)) return 'Не закрито зворотні лапки ` у шаблонному рядку';
-  if (/Unterminated regular expression/.test(m)) return 'Не закрито регулярний вираз';
-  return `Синтаксична помилка: ${m}`;
+  if (/Unexpected identifier/.test(m) || /Identifier directly after number/.test(m)) return { msg: `Після числа чи слова одразу йде «${tok}» — між ними не вистачає знака (+, кома, крапка з комою)`, detail: 'Що тут не так. Два слова чи число й слово стоять поруч без знака між ними.' + tail };
+  if (/Missing catch or finally/.test(m)) return { msg: 'Після try потрібен catch або finally', detail: 'Що тут не так. Блок try без catch чи finally не має сенсу: JavaScript не знає, що робити при помилці.' + tail + '\n\nЩо змінити. try { ... } catch (e) { console.log(e); }' };
+  if (/Unterminated template/.test(m)) return { msg: 'Не закрито зворотні лапки ` у шаблонному рядку', detail: 'Що тут не так. Текст, який починається зі зворотної лапки `, має нею й закінчитися.' + tail };
+  if (/Unterminated regular expression/.test(m)) return { msg: 'Не закрито регулярний вираз', detail: 'Що тут не так. Регулярний вираз /.../ відкрито, але не закрито косою рискою.' + tail };
+  return { msg: `Синтаксична помилка: ${m}`, detail: 'Що тут не так. Браузер не зміг прочитати цей рядок за правилами JavaScript.' + tail };
 }
 
 function walk(node, parent, cb) {
@@ -249,16 +277,20 @@ export function checkJS(text, { partial = false } = {}) {
   const issues = [];
   let ast = null;
   const opts = { ecmaVersion: 'latest', locations: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true, preserveParens: true };
+  let modErr = null, scrErr = null;
   for (const sourceType of ['module', 'script']) {
     try { ast = acorn.parse(text, { ...opts, sourceType }); break; }
-    catch (e) {
-      if (sourceType === 'module' && /import|export|already been declared/.test(e.message) === false && !/'import' and 'export'/.test(e.message)) { /* пробуємо ще як звичайний скрипт */ }
-      if (sourceType === 'script') {
-        if (!(partial && /end of input|Unterminated template/.test(e.message))) issues.push({ line: e.loc?.line || 1, msg: jsMessage(e, text) });
-      }
-    }
+    catch (e) { if (sourceType === 'module') modErr = e; else scrErr = e; }
   }
-  if (!ast) return dedupe(issues);
+  if (!ast) {
+    // звичайний скрипт, у якому є import/export, дає плутану помилку — тоді показуємо помилку модуля
+    const e = scrErr && !/'import' and 'export'|sourceType/.test(scrErr.message) ? scrErr : modErr || scrErr;
+    if (e && !(partial && (/end of input|Unterminated template/.test(e.message) || e.pos >= text.trimEnd().length - 1))) issues.push({ line: e.loc?.line || 1, syntax: true, ...jsMessage(e, text) });
+  }
+  const prose = [];
+  text.split('\n').forEach((l, i) => { const pi = proseIssue(l, i + 1, 'js'); if (pi) prose.push(pi); });
+  if (prose.length) { const ls = new Set(prose.map((x) => x.line)); for (let k = issues.length - 1; k >= 0; k--) if (ls.has(issues[k].line) || ls.has(issues[k].line - 1)) issues.splice(k, 1); issues.push(...prose); }
+  if (!ast) return dedupe(issues.sort((a, b) => a.line - b.line));
 
   const declared = new Set(JS_GLOBALS);
   walk(ast, null, (n) => {
@@ -283,7 +315,7 @@ export function checkJS(text, { partial = false } = {}) {
   const seen = new Set();
   walk(ast, null, (n, p) => {
     if ((n.type === 'IfStatement' || n.type === 'WhileStatement') && n.test.type === 'AssignmentExpression' && n.test.operator === '=')
-      issues.push({ line: n.test.loc.start.line, msg: 'В умові одна «=» — це присвоєння. Для порівняння пиши «===», наприклад: if (x === 5)' });
+      issues.push({ line: n.test.loc.start.line, msg: 'В умові одна «=» — це присвоєння. Для порівняння пиши «===», наприклад: if (x === 5)', detail: 'Що тут не так. Один знак «=» ЗАПИСУЄ значення у змінну, а умова в дужках має ПЕРЕВІРЯТИ. Тому тут потрібне порівняння «===».\n\nЧому це ламає код. Помилки в консолі не буде, але код поводиться не так, як задумано: умова завжди «правдива» (або завжди «хибна») і змінна ще й змінюється.\n\nЩо змінити. Заміни «=» на «===»: if (x === 5).' });
     if (n.type === 'Identifier') {
       if (p && p.type === 'MemberExpression' && p.property === n && !p.computed) return;
       if (p && (p.type === 'Property' || p.type === 'MethodDefinition' || p.type === 'PropertyDefinition') && p.key === n && !p.computed && !p.shorthand) return;
@@ -292,20 +324,21 @@ export function checkJS(text, { partial = false } = {}) {
       const key = n.name + n.loc.start.line;
       if (seen.has(key)) return; seen.add(key);
       const sg = suggest(n.name, pool);
-      if (sg) issues.push({ line: n.loc.start.line, msg: `«${n.name}» — такого імені немає. Можливо, ти мав на увазі «${sg}»? Заміни «${n.name}» на «${sg}»` });
-      else if (!/^[A-Z]/.test(n.name) && n.name.length > 2) issues.push({ line: n.loc.start.line, msg: `«${n.name}» ніде не оголошено${partial ? ' (на екрані)' : ''}. Якщо це текст, візьми в лапки: "${n.name}"; якщо змінна — спершу створи: const ${n.name} = ...` });
+      if (sg) issues.push({ line: n.loc.start.line, msg: `«${n.name}» — такого імені немає. Можливо, ти мав на увазі «${sg}»? Заміни «${n.name}» на «${sg}»`, detail: `Що тут не так. JavaScript не знає слова «${n.name}». Найімовірніше, це друкарська помилка у «${sg}».\n\nЧому це ламає код. У консолі браузера буде ReferenceError: ${n.name} is not defined, і виконання зупиниться на цьому рядку — все, що нижче, не спрацює.\n\nЩо змінити. Заміни «${n.name}» на «${sg}». Великі й малі літери мають значення: document і Document — різні слова.` });
+      else if (isGibberish(n.name)) issues.push({ line: n.loc.start.line, msg: `«${n.name}» — це набір випадкових літер, такої змінної чи команди немає. Видали або заміни на справжню назву`, detail: `Що тут не так. «${n.name}» не схоже ні на команду JavaScript, ні на розумну назву змінної — виглядає як випадково набрані літери.\n\nЧому це ламає код. У консолі буде ReferenceError: ${n.name} is not defined, і код зупиниться на цьому рядку — наступні рядки не виконаються.\n\nЩо змінити. Видали цей рядок. Якщо це нотатка — зроби коментарем: // ${n.name}.` });
+      else if (!/^[A-Z]/.test(n.name) && n.name.length > 2) issues.push({ line: n.loc.start.line, msg: `«${n.name}» ніде не оголошено${partial ? ' (на екрані)' : ''}. Якщо це текст, візьми в лапки: "${n.name}"; якщо змінна — спершу створи: const ${n.name} = ...`, detail: `Що тут не так. Без лапок JavaScript вважає «${n.name}» назвою змінної чи функції й шукає її. Такої не створено.\n\nЧому це ламає код. ReferenceError: ${n.name} is not defined — виконання зупиняється на цьому рядку.\n\nЩо змінити. Якщо це текст: console.log("${n.name}"). Якщо змінна — спершу створи її вище: const ${n.name} = 5;` });
     }
     if (n.type === 'MemberExpression' && !n.computed && n.property.type === 'Identifier') {
       const name = n.property.name, line = n.property.loc.start.line;
       const obj = n.object.type === 'Identifier' ? n.object.name : null;
       if (obj && JS_MEMBERS[obj] && !JS_MEMBERS[obj].includes(name)) {
         const sg = suggest(name, JS_MEMBERS[obj]);
-        if (sg) issues.push({ line, msg: `У «${obj}» немає «${name}». Можливо, ти мав на увазі «${sg}»? Заміни на ${obj}.${sg}` });
+        if (sg) issues.push({ line, msg: `У «${obj}» немає «${name}». Можливо, ти мав на увазі «${sg}»? Заміни на ${obj}.${sg}`, detail: `Що тут не так. В об'єкта «${obj}» є готові функції, але «${name}» серед них немає — найближча «${sg}».\n\nЧому це ламає код. У консолі буде TypeError: ${obj}.${name} is not a function, і код зупиниться на цьому рядку.\n\nЩо змінити. Напиши ${obj}.${sg}. Звертай увагу на великі літери: getElementById, а не getElementByID.` });
       } else if (!JS_PROPS.includes(name) && !userNames.includes(name) && !userProps.has(name) && propCount[name] < 2 && name.length >= 5) {
         const low = JS_PROPS.find((x) => x.toLowerCase() === name.toLowerCase());
         const near = suggest(name, JS_PROPS);
         const sg = low || (near && osa(name.toLowerCase(), near.toLowerCase()) <= 1 ? near : null);
-        if (sg) issues.push({ line, msg: `«.${name}» — схоже на помилку. Можливо, ти мав на увазі «.${sg}»? Заміни на .${sg}` });
+        if (sg) issues.push({ line, msg: `«.${name}» — схоже на помилку. Можливо, ти мав на увазі «.${sg}»? Заміни на .${sg}`, detail: `Що тут не так. Властивості «.${name}» не існує — схоже на друкарську помилку у «.${sg}».\n\nЧому це ламає код. JavaScript не видасть помилки: просто поверне undefined, тому код працюватиме неправильно, і знайти причину буде важко.\n\nЩо змінити. Напиши .${sg}. Наприклад, довжина масиву — .length (а не .lenght).` });
       }
     }
   });
@@ -321,9 +354,10 @@ export function checkCSS(text, { partial = false } = {}) {
     if (partial && /Невідома властивість/.test(i.msg) && !/Можливо/.test(i.msg)) continue;
     let msg = i.msg;
     const m = /Невідома властивість «([^»]+)»\. Можливо, ти мав на увазі «([^»]+)»/.exec(msg);
-    if (m) msg = `Невідома властивість «${m[1]}». Заміни на «${m[2]}»`;
-    if (/Не вистачає «;»/.test(msg)) msg = 'Не вистачає «;» в кінці рядка. Додай крапку з комою після значення';
-    out.push({ line: i.line, msg });
+    let detail;
+    if (m) { msg = `Невідома властивість «${m[1]}». Заміни на «${m[2]}»`; detail = `Що тут не так. Властивості «${m[1]}» у CSS немає. Схоже на друкарську помилку у «${m[2]}».\n\nЧому це ламає стиль. Браузер мовчки ігнорує невідомі властивості — стиль просто не застосується, і помилки ти не побачиш.\n\nЩо змінити. Напиши «${m[2]}».`; }
+    if (/Не вистачає «;»/.test(msg)) { msg = 'Не вистачає «;» в кінці рядка. Додай крапку з комою після значення'; detail = 'Що тут не так. Кожне оголошення в CSS закінчується крапкою з комою. Тут її немає.\n\nЧому це ламає стиль. Браузер зліплює цей рядок із наступним в одне оголошення, не розуміє його, і ОБИДВА рядки можуть не спрацювати.\n\nЩо змінити. Допиши «;» після значення: color: red;'; }
+    out.push({ line: i.line, msg, detail });
   }
   return out;
 }
@@ -345,8 +379,11 @@ export function checkHTML(text, { partial = false } = {}) {
     if (partial && !fullFile && /(не закритий|Зайвий закриваючий)/.test(i.msg)) continue;
     if (partial && /Невідомий тег/.test(i.msg) && !/Можливо/.test(i.msg)) continue;
     const um = /Невідомий тег <([\w-]+)>/.exec(i.msg);
-    if (um && !/Можливо/.test(i.msg)) { const sg = suggest(um[1], [...TAGS]) || ({ dvi: 'div', dive: 'div', pragraph: 'p' }[um[1]]); issues.push({ line: i.line, msg: sg ? `Невідомий тег <${um[1]}>. Заміни на <${sg}>` : i.msg }); continue; }
-    issues.push({ line: i.line, msg: i.msg.replace(/Невідомий тег <(\w+)>\. Можливо, <(\w+)>\?/, 'Невідомий тег <$1>. Заміни на <$2>') });
+    if (um && !/Можливо/.test(i.msg)) { const sg = suggest(um[1], [...TAGS]) || ({ dvi: 'div', dive: 'div', pragraph: 'p' }[um[1]]); issues.push({ line: i.line, msg: sg ? `Невідомий тег <${um[1]}>. Заміни на <${sg}>` : i.msg, detail: `Що тут не так. Тега <${um[1]}> у HTML не існує${sg ? ` — це друкарська помилка у <${sg}>` : ''}.\n\nЧому це ламає сторінку. Браузер не видасть помилки, а просто покаже невідомий тег як звичайний «пустий» елемент: без потрібних стилів і поведінки, а макет може поїхати.\n\nЩо змінити. ${sg ? `Заміни <${um[1]}> на <${sg}> (і закриваючий тег теж: </${sg}>).` : 'Перевір назву тега за списком на MDN.'}` }); continue; }
+    const un = /Тег <(\w+)> не закритий/.exec(i.msg), ex = /Зайвий закриваючий тег <\/(\w+)>/.exec(i.msg);
+    const detail = un ? `Що тут не так. Тег <${un[1]}> відкрито, але закриваючого </${un[1]}> немає.\n\nЧому це ламає сторінку. Браузер вирішить сам, де цей елемент закінчується, і наступні елементи можуть опинитись усередині нього — стилі й розташування блоків поїдуть.\n\nЩо змінити. Додай </${un[1]}> там, де елемент має закінчитись.`
+      : ex ? `Що тут не так. Закриваючий тег </${ex[1]}> є, а відкриваючого <${ex[1]}> перед ним немає (або вони перемішані з іншими тегами).\n\nЩо змінити. Видали зайвий тег або додай відповідний відкриваючий. Теги мають закриватись у зворотному порядку: <b><i>текст</i></b>.` : undefined;
+    issues.push({ line: i.line, msg: i.msg.replace(/Невідомий тег <(\w+)>\. Можливо, <(\w+)>\?/, 'Невідомий тег <$1>. Заміни на <$2>'), detail });
   }
   // помилки в назвах атрибутів
   for (const m of html.matchAll(/<([a-zA-Z][\w-]*)\b([^<>]*)>/g)) {
@@ -354,7 +391,7 @@ export function checkHTML(text, { partial = false } = {}) {
       const name = a[1].toLowerCase();
       if (HTML_ATTRS.includes(name) || name.startsWith('data-') || name.startsWith('aria-') || name.startsWith('on') || name.startsWith('xml') || m[1].includes('-') || /^(svg|path|g|circle|rect|line|polygon)$/i.test(m[1])) continue;
       const sg = suggest(name, HTML_ATTRS);
-      if (sg) issues.push({ line: lineOf(html, m.index), msg: `Атрибут «${name}» у <${m[1]}> написано з помилкою. Заміни на «${sg}»` });
+      if (sg) issues.push({ line: lineOf(html, m.index), msg: `Атрибут «${name}» у <${m[1]}> написано з помилкою. Заміни на «${sg}»`, detail: `Що тут не так. Атрибута «${name}» не існує — схоже на друкарську помилку у «${sg}».\n\nЧому це ламає сторінку. Браузер мовчки ігнорує невідомі атрибути: наприклад, посилання з «hrf» замість «href» нікуди не веде, а картинка з «scr» не завантажиться.\n\nЩо змінити. Напиши «${sg}».` });
     }
   }
   if (!partial || fullFile) {
@@ -363,7 +400,7 @@ export function checkHTML(text, { partial = false } = {}) {
     if (!/<title>/i.test(text)) issues.push({ line: 1, msg: 'Немає <title> у <head>. Додай <title>Назва сторінки</title>' });
     if (!/name=["']viewport["']/i.test(text)) issues.push({ line: 1, msg: 'Немає <meta name="viewport" content="width=device-width, initial-scale=1"> — на телефоні сторінка виглядатиме погано' });
   }
-  for (const m of html.matchAll(/<img\b(?![^>]*\balt=)[^>]*>/gi)) issues.push({ line: lineOf(html, m.index), msg: 'У <img> немає alt. Додай alt="опис картинки"' });
+  for (const m of html.matchAll(/<img\b(?![^>]*\balt=)[^>]*>/gi)) issues.push({ line: lineOf(html, m.index), msg: 'У <img> немає alt. Додай alt="опис картинки"', detail: 'Що тут не так. Атрибут alt — це текст замість картинки.\n\nНавіщо він. Якщо картинка не завантажиться, користувач побачить цей текст; людям із екранними читачами він розповідає, що на фото; пошуковики теж його читають.\n\nЩо змінити. <img src="a.png" alt="Бджілка у польоті">' });
   // вбудовані стилі та скрипти
   for (const p of parts) {
     if (p.tag === 'style') for (const i of checkCSS('\n'.repeat(p.startLine - 1) + p.inner, { partial })) issues.push(i);

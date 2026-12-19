@@ -235,9 +235,9 @@ ipcMain.handle('ask-screen', async () => {
       if (r.text) return { mode: 'ai', text: r.text, screen: `${w}×${h}` };
       // ШІ не відповів — тихо переходимо на локальне розпізнавання
     }
-    const img = await grabScreen(2400);
+    const img = await grabScreen(3840);
     const r = await ocr.recognize(img, nativeImage, app.getPath('userData'));
-    return { mode: 'ocr', text: r.text, conf: r.conf };
+    return { mode: 'ocr', text: r.text, conf: r.conf, code: r.code };
   } catch (e) { return { error: 'Не вдалося прочитати екран: ' + String(e.message || e) }; }
 });
 ipcMain.on('all-gone', () => { if (visible) stop(); });

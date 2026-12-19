@@ -34,6 +34,14 @@ html.pet-hover, html.pet-hover * { cursor: grab !important; }
 .pet-bubble strong { display: block; margin-bottom: 4px; }
 .pet-bubble ul { margin: 0; padding-left: 18px; }
 .pet-bubble li { margin: 2px 0; }
+.pet-bubble.interactive.show { pointer-events: auto; max-width: 440px; max-height: calc(100vh - 24px); overflow-y: auto; padding-right: 34px; }
+.pet-bubble button { font: inherit; color: #fff; background: none; border: 0; outline: 0; box-shadow: none; cursor: pointer; padding: 0; }
+.pet-bubble .more-btn { display: block; margin-top: 4px; font-size: 13px; font-weight: 700; text-decoration: underline; opacity: .92; }
+.pet-bubble .more-btn:hover { opacity: 1; }
+.pet-bubble .bubble-x { position: absolute; right: 12px; top: 8px; font-size: 16px; font-weight: 800; opacity: .85; }
+.pet-bubble .more { margin: 6px 0 4px; padding: 9px 12px; border-radius: 12px; background: rgba(255, 255, 255, .2); font-weight: 500; font-size: 13.5px; white-space: pre-wrap; }
+.pet-bubble .more[hidden] { display: none; }
+.pet-bubble li { margin: 6px 0; }
 .pet-bubble.dots { font-weight: 700; animation: pet-think 1s ease-in-out infinite; }
 @keyframes pet-think { 50% { opacity: .6; } }
 

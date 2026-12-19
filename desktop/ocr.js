@@ -1,5 +1,6 @@
 // Розпізнавання тексту зі знімка екрана — повністю на цьому комп'ютері, без ключа й інтернету.
 const path = require('path');
+const { layoutCode } = require('./ocr-layout');
 const fs = require('fs');
 
 let worker = null;
@@ -37,6 +38,9 @@ async function getWorker(cacheDir) {
 
 // bitmap: BGRA з nativeImage.toBitmap(); готуємо сірий PNG-буфер (темні теми інвертуємо)
 function prepare(img, nativeImage) {
+  // дрібний текст коду краще читається, якщо збільшити знімок (так, наприклад, «$» не плутається з «5»)
+  const w0 = img.getSize().width;
+  if (w0 < 2400) img = img.resize({ width: Math.min(w0 * 2, 3200), quality: 'best' });
   const { width, height } = img.getSize();
   const bmp = img.toBitmap();
   const out = Buffer.alloc(width * height * 4);
@@ -56,8 +60,14 @@ function prepare(img, nativeImage) {
 async function recognize(img, nativeImage, cacheDir) {
   const w = await getWorker(cacheDir);
   const png = prepare(img, nativeImage);
-  const { data } = await w.recognize(png);
-  return { text: data.text || '', conf: Math.round(data.confidence || 0) };
+  const { data } = await w.recognize(png, {}, { blocks: true, text: true });
+  const words = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
+    if (wd.text && wd.text.trim()) words.push({ t: wd.text, x0: wd.bbox.x0, y0: wd.bbox.y0, x1: wd.bbox.x1, y1: wd.bbox.y1, c: wd.confidence });
+  }
+  let code = null;
+  try { code = layoutCode(words); } catch { code = null; }
+  return { text: data.text || '', conf: Math.round(data.confidence || 0), code };
 }
 
 async function shutdown() { if (worker) { try { await worker.terminate(); } catch { /* ignore */ } worker = null; } }

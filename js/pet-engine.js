@@ -213,7 +213,35 @@ export class Pet {
     }
     this.bubble.className = `pet-bubble ${this.kind}` + (opts.dots ? ' dots' : '') + (text.length > 120 ? ' long' : '');
     this.bubble.innerHTML = '';
-    if (opts.lines && opts.lines.length) {
+    this.bubble.classList.toggle('interactive', !!(opts.items && opts.items.length));
+    this.expanded = false; this.bubbleHover = false;
+    if (opts.items && opts.items.length) {
+      const t = document.createElement('strong'); t.textContent = text; this.bubble.appendChild(t);
+      const x = document.createElement('button');
+      x.className = 'bubble-x'; x.textContent = '✕'; x.title = 'Закрити';
+      x.addEventListener('click', () => this.hideBubble());
+      this.bubble.appendChild(x);
+      const ul = document.createElement('ul');
+      for (const it of opts.items) {
+        const li = document.createElement('li');
+        const span = document.createElement('span'); span.textContent = it.text; li.appendChild(span);
+        if (it.detail) {
+          const more = document.createElement('div'); more.className = 'more'; more.textContent = it.detail; more.hidden = true;
+          const btn = document.createElement('button'); btn.className = 'more-btn'; btn.textContent = 'Докладніше ▾';
+          btn.addEventListener('click', () => {
+            more.hidden = !more.hidden;
+            btn.textContent = more.hidden ? 'Докладніше ▾' : 'Згорнути ▴';
+            this.expanded = !!this.bubble.querySelector('.more:not([hidden])');
+            if (this.expanded) this.bubbleUntil = 0;   // поки читаєш — не зникає, закрий хрестиком
+          });
+          li.appendChild(btn); li.appendChild(more);
+        }
+        ul.appendChild(li);
+      }
+      this.bubble.appendChild(ul);
+      this.bubble.onmouseenter = () => { this.bubbleHover = true; };
+      this.bubble.onmouseleave = () => { this.bubbleHover = false; if (this.bubbleUntil) this.bubbleUntil = performance.now() + 8000; };
+    } else if (opts.lines && opts.lines.length) {
       const t = document.createElement('strong'); t.textContent = text; this.bubble.appendChild(t);
       const ul = document.createElement('ul');
       for (const l of opts.lines) { const li = document.createElement('li'); li.textContent = l; ul.appendChild(li); }
@@ -222,7 +250,7 @@ export class Pet {
     this.bubble.classList.add('show');
     this.bubbleUntil = ms ? performance.now() + ms : 0;
   }
-  hideBubble() { if (this.bubble) this.bubble.classList.remove('show'); this.bubbleUntil = 0; }
+  hideBubble() { if (this.bubble) this.bubble.classList.remove('show'); this.bubbleUntil = 0; this.expanded = false; this.bubbleHover = false; }
 
   hits(x, y, pad = 0) {
     if (this.age < 0.3 || this.bye) return false;
@@ -262,7 +290,8 @@ export class Pet {
       let ay = (this.target.y - this.pos.y) * k - this.vel.y * c;
       if (this.thinking) { ax *= 0.1; ay *= 0.1; this.vel.x *= 0.95; this.vel.y *= 0.95; }
       this.vel.x += ax * dt; this.vel.y += ay * dt;
-      const cap = this.sleeping || this.bye ? 0
+      const reading = this.bubble && this.bubble.classList.contains('show') && this.bubble.classList.contains('interactive') && (this.bubbleHover || this.expanded);
+      const cap = this.sleeping || this.bye || reading ? 0
         : (this.thrown > 0 ? 420 : (this.followPoint ? this.cfg.maxSpeed * 3 : this.cfg.maxSpeed));
       const sp = Math.hypot(this.vel.x, this.vel.y);
       if (sp > cap) { const f = cap / (sp || 1); this.vel.x *= f; this.vel.y *= f; }
@@ -369,11 +398,12 @@ export class Pet {
 
     // бульбашка над улюбленцем
     if (this.bubble && this.bubble.classList.contains('show')) {
-      if (this.bubbleUntil && performance.now() > this.bubbleUntil) this.hideBubble();
+      if (this.bubbleUntil && !this.bubbleHover && performance.now() > this.bubbleUntil) this.hideBubble();
       const bw = this.bubble.offsetWidth, bh = this.bubble.offsetHeight;
       const bx = clamp(this.pos.x - bw / 2, 8, W - bw - 8);
       let by = this.pos.y - this.cfg.size * 0.62 - bh - 12;
       if (by < 8) by = this.pos.y + this.cfg.size * 0.55;
+      if (by + bh > H - 8) by = Math.max(8, H - bh - 8);
       this.bubble.style.transform = `translate(${bx}px, ${by}px)`;
       this.bubble.style.setProperty('--tip', clamp(this.pos.x - bx, 20, bw - 20) + 'px');
       this.bubble.classList.toggle('below', by > this.pos.y);
@@ -534,10 +564,12 @@ export class PetWorld {
     const hover = (x, y) => {
       const p = this.petAt(x, y);
       for (const q of this.pets) q.hover = q === p;
-      const h = !!p;
+      const el = document.elementFromPoint(x, y);
+      const overBubble = !!(el && el.closest && el.closest('.pet-bubble.interactive.show'));
+      const h = !!p || overBubble;
+      document.documentElement.classList.toggle('pet-hover', !!p);
       if (h !== this._lastHover) {
         this._lastHover = h;
-        document.documentElement.classList.toggle('pet-hover', h);
         setIgnore?.(!h && !this.drag && !this.captureAll);
       }
     };

@@ -29,6 +29,18 @@ function splitLines(text) {
 }
 const where = (l) => (l.n ? `Рядок ${l.n}` : `${l.idx}-й рядок на екрані`);
 
+// Розпізнавання часто плутає ' і " наприкінці тексту: 'abc" → 'abc'
+function fixQuotes(t) {
+  const sq = (t.match(/'/g) || []).length, dq = (t.match(/"/g) || []).length;
+  if (sq % 2 === 1 && dq % 2 === 1) {
+    const first = t.search(/['"]/);
+    const q1 = t[first], other = q1 === "'" ? '"' : "'";
+    const k = t.lastIndexOf(other);
+    if (k > first) return t.slice(0, k) + q1 + t.slice(k + 1);
+  }
+  return t;
+}
+
 // Мова кожного рядка
 function classify(lines) {
   const groups = { html: [], css: [], script: [] };
@@ -36,7 +48,7 @@ function classify(lines) {
   for (const l of lines) {
     const t = l.text.trim();
     let k = null;
-    if (/<\/?[a-zA-Z!][^>]*>?/.test(t) && (t.startsWith('<') || />/.test(t))) { k = 'html'; if (/<style\b/i.test(t)) inCss = true; if (/<\/style>/i.test(t)) inCss = false; }
+    if ((/^<[!/]?[a-zA-Z]/.test(t) || /<\/[a-zA-Z][\w-]*>/.test(t)) && />/.test(t)) { k = 'html'; if (/<style\b/i.test(t)) inCss = true; if (/<\/style>/i.test(t)) inCss = false; }
     else if (/^[^=();]*\{\s*$/.test(t) && !/\b(function|if|for|while|else|try|catch|switch|class|do)\b|=>/.test(t)) { k = 'css'; inCss = true; }
     else if (inCss && /^\}/.test(t)) { k = 'css'; inCss = false; }
     else if (inCss && /^[a-z-]{3,}\s*:\s*\S/i.test(t)) k = 'css';
@@ -58,12 +70,16 @@ function scriptLang(lines) {
   return py >= js ? 'python' : 'js';
 }
 
-export function analyzeScreenText(text, conf = 0) {
+export function analyzeScreenText(text, conf = 0, codeRows = null) {
   const compact = (text || '').replace(/\s+/g, '');
   if (conf < 35 || compact.length < 30) {
     return NONE('Я не можу це проаналізувати.', ['На екрані майже немає тексту або коду — схоже на картинку, відео чи гру.', 'Відкрий код (HTML, CSS, JS чи Python) і клікни на мене ще раз.']);
   }
-  const lines = splitLines(text);
+  // якщо програма знайшла редактор (колонку номерів рядків), беремо лише його: без провідника, вкладок і термінала
+  const lines = codeRows && codeRows.filter((r) => r.text.trim()).length >= 2
+    ? codeRows.filter((r) => r.text.trim()).map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }))   // розпізнавання часто губить «_» у константах
+    : splitLines(text);
+  const fromEditor = lines.length && lines[0].conf !== undefined;
   const codey = lines.filter((l) => /[{}<>;=()[\]:]|^\s*(function|const|let|var|import|def|class|return|if|for)\b/.test(l.text));
   if (codey.length / Math.max(lines.length, 1) < 0.25) {
     return { kind: 'text', title: 'Тут більше схоже на звичайний текст, не на код.', lines: [`Я прочитав приблизно ${lines.length} ${plural(lines.length, 'рядок', 'рядки', 'рядків')}, але коду там небагато.`, 'Покажи мені файл із кодом — я пошукаю помилки.'], emotion: 'confused' };
@@ -76,9 +92,10 @@ export function analyzeScreenText(text, conf = 0) {
     found.push(LANG_NAMES[lang]);
     let res = [];
     try { res = checkCode(arr.map((l) => l.text).join('\n'), lang, { partial: true }); } catch (e) { return; }
+    if (!fromEditor) res = res.filter((i) => !/Неочікуваний символ|Синтаксична помилка|Цей рядок не схожий на код/.test(i.msg));   // без редактора на знімку багато стороннього тексту
     for (const i of res) {
       const l = arr[Math.min(Math.max(i.line, 1), arr.length) - 1];
-      problems.push({ order: l.idx, text: `${where(l)}: ${i.msg}` });
+      problems.push({ order: l.idx, text: `${where(l)}: ${i.msg}${l.conf !== undefined && l.conf < 75 ? ' (рядок розпізнано нечітко — можливо, там написано інакше)' : ''}${fromEditor && /^(Неочікуваний символ|Не закрито лапки|Синтаксична помилка|Код закінчується|Після числа)/.test(i.msg) ? ' Якщо в тебе тут усе правильно — я могла неточно розпізнати якийсь символ (лапку, крапку, дужку)' : ''}`, detail: i.detail ? `${where(l)}.\n\n${i.detail}` : undefined });
     }
   };
   run(g.html, 'html');
@@ -86,9 +103,11 @@ export function analyzeScreenText(text, conf = 0) {
   run(g.script, g.script.length ? scriptLang(g.script) : 'js');
 
   const uniq = [...new Map(problems.sort((a, b) => a.order - b.order).map((p) => [p.text, p])).values()].slice(0, 6);
+  const items = uniq.map((p) => ({ text: p.text, detail: p.detail }));
   const seen = found.length ? `Бачу ${found.join(' і ')}.` : 'Бачу код, але не можу визначити мову.';
+  const noEditor = !fromEditor ? 'Я не бачу номерів рядків редактора, тому можу пропустити помилки. Відкрий файл у редакторі з номерами рядків.' : null;
   if (uniq.length) {
-    return { kind: 'code', title: `${seen} Знайшов ${uniq.length} ${plural(uniq.length, 'помилку', 'помилки', 'помилок')}:`, lines: [...uniq.map((p) => p.text), CAVEAT], emotion: 'sad' };
+    return { kind: 'code', title: `${seen} Знайшов ${uniq.length} ${plural(uniq.length, 'помилку', 'помилки', 'помилок')}:`, lines: [...uniq.map((p) => p.text), CAVEAT], items: [...items, { text: CAVEAT }], emotion: 'sad' };
   }
-  return { kind: 'code', title: `${seen} Помилок за моїми правилами не бачу!`, lines: ['Але я перевіряю лише типові помилки, тож запусти код і подивись, як він працює.', CAVEAT], emotion: 'happy' };
+  return { kind: 'code', title: `${seen} Помилок за моїми правилами не бачу!`, lines: [...(noEditor ? [noEditor] : []), 'Але я перевіряю лише типові помилки, тож запусти код і подивись, як він працює.', CAVEAT], emotion: noEditor ? 'confused' : 'happy' };
 }

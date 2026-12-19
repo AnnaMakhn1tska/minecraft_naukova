@@ -37,9 +37,9 @@ async function ask(pet) {
     pet.emote('happy', 3);
     pet.say(r.text || 'Нічого цікавого не бачу.', { ms: 18000 });
   } else {
-    const a = analyzeScreenText(r.text || '', r.conf || 0);
+    const a = analyzeScreenText(r.text || '', r.conf || 0, r.code || null);
     pet.emote(a.emotion, 4);
-    pet.say(a.title, { lines: a.lines, ms: 20000 });
+    pet.say(a.title, a.items ? { items: a.items, ms: 60000 } : { lines: a.lines, ms: 20000 });
   }
 }
 
@@ -52,7 +52,7 @@ async function handleFile(pet, files) {
   catch (e) { res = { title: `Файл «${f.name}»`, lines: ['Не вдалося прочитати: ' + e.message], text: null }; }
   pet.think(false);
   pet.emote(res.lines.some((l) => l.startsWith('✗')) ? 'sad' : 'happy', 3);
-  pet.say(res.title, { lines: res.lines, ms: 14000 });
+  pet.say(res.title, res.items ? { items: res.items, ms: 60000 } : { lines: res.lines, ms: 14000 });
   window.bee.fileModeDone();
   if (res.text) {
     const r = await window.bee.askFile({ name: f.name, text: res.text });
