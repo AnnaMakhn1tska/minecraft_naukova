@@ -84,7 +84,7 @@ const kindOf = (msg) => /не схожий на код/.test(msg) ? 'prose'
   : msg.slice(0, 18);
 
 const toRows = (codeRows) => codeRows.filter((r) => r.text.trim())
-  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text.replace(/[‘’‛′`´]/g, "'").replace(/[“”„″]/g, '"')).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
+  .map((r) => ({ n: r.n, idx: r.n, conf: r.conf, text: fixQuotes(r.text.replace(/\s+[|¦]+\s*$/, '').replace(/^\s*[|¦]+\s+/, '').replace(/[‘’‛′`´]/g, "'").replace(/[“”„″]/g, '"')).replace(/\b([A-Z][A-Z0-9]+) ([A-Z][A-Z0-9]+)\b/g, '$1_$2') }));   // розпізнавання часто губить «_» у константах
 
 // Шукає помилки в рядках; повертає { found, problems }
 function scan(lines, fromEditor) {
@@ -124,11 +124,19 @@ export function analyzeScreenText(text, conf = 0, codeRows = null, codeRows2 = n
   // Друге прочитання: помилка має бути в обох — інакше це, скоріш за все, вигадка розпізнавання
   let confirmed = false;
   if (fromEditor && codeRows2 && codeRows2.filter((r) => r.text.trim()).length >= 2) {
-    const b = scan(toRows(codeRows2), true).problems;
-    const keys = new Set(b.map((p) => p.order + ':' + p.kind));
-    const seen2 = new Set(codeRows2.filter((r) => r.text.trim()).map((r) => r.n));
-    // «сміття» (випадкові літери, звичайний текст) не буває від збою розпізнавання — його не відкидаємо, якщо другий прохід цей рядок просто не побачив
-    problems = problems.filter((p) => keys.has(p.order + ':' + p.kind) || (!seen2.has(p.order) && (p.kind === 'prose' || p.kind === 'junk')));
+    const rowsB = toRows(codeRows2);
+    const b = scan(rowsB, true).problems;
+    const kA = new Set(problems.map((p) => p.order + ':' + p.kind)), kB = new Set(b.map((p) => p.order + ':' + p.kind));
+    const seenA = new Set(lines.map((r) => r.n)), seenB = new Set(rowsB.map((r) => r.n));
+    const junk = (k) => /:(prose|junk)$/.test(k);
+    // звичайні помилки — лише якщо їх бачать ОБИДВА прочитання; «сміття» (випадкові літери, звичайний текст) не буває від збою
+    // розпізнавання, тому його приймаємо й від одного прочитання, якщо друге цей рядок не бачило або теж на нього скаржиться
+    const ok = (p) => { const k = p.order + ':' + p.kind; return kA.has(k) && kB.has(k); };
+    const okJunk = (p, mine, other, seenOther) => { const k = p.order + ':' + p.kind; return junk(k) && mine.has(k) && (other.has(k) || !seenOther.has(p.order)); };
+    const fromA = problems.filter((p) => ok(p) || okJunk(p, kA, kB, seenB));
+    const have = new Set(fromA.map((p) => p.order + ':' + p.kind));
+    const fromB = b.filter((p) => !have.has(p.order + ':' + p.kind) && okJunk(p, kB, kA, seenA));
+    problems = [...fromA, ...fromB];
     confirmed = true;
   }
   const withText = problems.map((p) => ({

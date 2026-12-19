@@ -45,7 +45,7 @@ function proseIssue(rawLine, line, lang, skip) {
   if (!t) return null;
   const ascii = /^([A-Za-z_]\w*)(\s+[A-Za-z_]\w*)+\s*;?$/.exec(t);
   // звичайний текст: лише літери (будь-якої мови), дефіси, пробіли, кома/крапка/!/? — і хоч одна не-латинська літера, або ланцюжок через дефіс
-  const text = /^[\p{L}\p{N}_\-\s,.!?…]+$/u.test(t) && (/[^\u0000-\u007f]/.test(t) && /\p{L}/u.test(t) || /^[A-Za-z]+(-[A-Za-z]+){2,}[.!?]*$/.test(t));
+  const text = /^[\p{L}\p{N}_\-\s,.!?…]+$/u.test(t) && (/[^\u0000-\u007f]/.test(t) && (t.match(/\p{L}/gu) || []).length >= 6 && !/^[\p{Lu}\s]+$/u.test(t) && (/\p{L}{4,}/u.test(t) || /\p{L}+(-\p{L}+){2,}/u.test(t)) || /^[A-Za-z]+(-[A-Za-z]+){2,}[.!?]*$/.test(t));
   if (!ascii && !text) return null;
   const first = t.split(/[\s-]/)[0];
   if ((lang === 'js' ? JS_STARTERS : PY_STARTERS).has(first)) return null;
@@ -296,6 +296,9 @@ function patNames(p, set) {
   else if (p.type === 'RestElement') patNames(p.argument, set);
 }
 
+function junkIssue(n, line) {
+  return { line, msg: `«${n}» — це набір випадкових літер, такої змінної чи команди немає. Видали або заміни на справжню назву`, detail: `Що тут не так. «${n}» не схоже ні на команду JavaScript, ні на розумну назву змінної — виглядає як випадково набрані літери.\n\nЧому це ламає код. У консолі буде ReferenceError: ${n} is not defined, і код зупиниться на цьому рядку — наступні рядки не виконаються.\n\nЩо змінити. Видали цей рядок. Якщо це нотатка — зроби коментарем: // ${n}.` };
+}
 export function checkJS(text, { partial = false } = {}) {
   const issues = [];
   let ast = null;
@@ -323,6 +326,8 @@ export function checkJS(text, { partial = false } = {}) {
     if (first) { issues.push({ line: ln, syntax: true, ...jsMessage(e, text) }); first = false; }
     const bad = src.split('\n')[ln - 1] || '';
     (bad.match(/[A-Za-z_$][\w$]*/g) || []).forEach((w) => extraDeclared.add(w));
+    const jw = (bad.match(/[A-Za-z_$][\w$]*/g) || []).find(isGibberish);
+    if (jw && !/['"`]/.test(bad)) { for (let k = issues.length - 1; k >= 0; k--) if (issues[k].line === ln) issues.splice(k, 1); issues.push(junkIssue(jw, ln)); if (first) first = false; }
     const arr = src.split('\n'); arr[ln - 1] = ''; src = arr.join('\n');
     if (src === text) break;
   }
